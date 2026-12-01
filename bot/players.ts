@@ -40,17 +40,33 @@ export class PlayerBook {
     userIds: readonly string[],
     sink?: CallSink,
   ): Promise<Map<string, string>> {
-    const known =
-      this.latest && Date.now() - this.latest.at < NAMES_FOR_MS ? this.latest.list : null
+    const known = this.recent()
     const has = (list: DiscordPlayers) =>
       userIds.every((id) => list.players.some((p) => p.userId === id))
     const list = known && has(known) ? known : await this.fresh(member, sink).catch(() => known)
     return new Map((list?.players ?? []).map((p) => [p.userId, p.displayName]))
   }
 
-  /** The last name the bot heard for a player, without asking. */
+  /** The last name the bot heard for a player, without asking, while the list is new enough. */
   nameOf(userId: string): string | null {
-    return this.latest?.list.players.find((p) => p.userId === userId)?.displayName ?? null
+    return this.recent()?.players.find((p) => p.userId === userId)?.displayName ?? null
+  }
+
+  /** The list the bot heard last, while it is new enough for names; null when there is none. */
+  recent(): DiscordPlayers | null {
+    return this.latest && Date.now() - this.latest.at < NAMES_FOR_MS ? this.latest.list : null
+  }
+
+  /**
+   * The player a member names (findPlayer), from the list the bot has when
+   * it names them, so a steal on a known player asks the casino once; else
+   * from the casino's list as it is now.
+   */
+  async find(member: Member, typed: string, sink?: CallSink): Promise<Found> {
+    const recent = this.recent()
+    const found = recent ? findPlayer(recent.players, typed) : null
+    if (found?.ok) return found
+    return findPlayer((await this.fresh(member, sink)).players, typed)
   }
 }
 

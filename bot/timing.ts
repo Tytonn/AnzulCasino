@@ -91,14 +91,27 @@ export function describeSample(sample: TimingSample): string {
   return `[timing] ${sample.kind} ${sample.name} ${sample.outcome} · ${sample.totalMs} ms (${parts.join(', ')})${idle}`
 }
 
-/** Collects samples and sends them in batches. */
+/**
+ * How long the first sample of a batch waits for others before they go to
+ * the casino together. A minute keeps a busy night to about one call a
+ * minute for the log, while the database is awake from the commands it
+ * times; whatever waits goes when the bot stops (bot/main.ts).
+ */
+export const TIMING_BATCH_MS = 60_000
+
+/** The most samples one call carries (TimingBatch); a batch this full goes at once. */
+export const TIMING_BATCH_SIZE = 100
+
+/** Collects samples and sends them in batches: a minute after the first, or a hundred at once. */
 export class TimingLog {
   private pending: TimingSample[] = []
   private timer: ReturnType<typeof setTimeout> | null = null
   private readonly send: (samples: TimingSample[]) => Promise<void>
   private readonly delayMs: number
+  /** The sends under way, one after another, so a flush on the way out waits for them all. */
+  private sending: Promise<void> = Promise.resolve()
 
-  constructor(send: (samples: TimingSample[]) => Promise<void>, delayMs = 10_000) {
+  constructor(send: (samples: TimingSample[]) => Promise<void>, delayMs = TIMING_BATCH_MS) {
     this.send = send
     this.delayMs = delayMs
   }
@@ -106,22 +119,30 @@ export class TimingLog {
   add(sample: TimingSample): void {
     console.info(describeSample(sample))
     this.pending.push(sample)
-    if (this.pending.length >= 100) void this.flush()
+    if (this.pending.length >= TIMING_BATCH_SIZE) void this.flush()
     else this.timer ??= setTimeout(() => void this.flush(), this.delayMs)
   }
 
-  /** Sends what is waiting. A batch the casino refuses is logged and dropped. */
-  async flush(): Promise<void> {
+  /**
+   * Sends the samples waiting now, a hundred to a call, after any send
+   * still under way. Samples that come in meanwhile wait for the next batch
+   * rather than going in a call of their own. A batch the casino refuses is
+   * logged and dropped.
+   */
+  flush(): Promise<void> {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    while (this.pending.length > 0) {
-      const batch = this.pending.splice(0, 100)
-      try {
-        await this.send(batch)
-      } catch (error) {
-        console.error(`[timing] could not save ${batch.length} samples`, error)
-        return
+    const waiting = this.pending.splice(0)
+    this.sending = this.sending.then(async () => {
+      for (let at = 0; at < waiting.length; at += TIMING_BATCH_SIZE) {
+        const batch = waiting.slice(at, at + TIMING_BATCH_SIZE)
+        try {
+          await this.send(batch)
+        } catch (error) {
+          console.error(`[timing] could not save ${batch.length} samples`, error)
+        }
       }
-    }
+    })
+    return this.sending
   }
 }

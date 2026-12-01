@@ -61,7 +61,10 @@ export const POCKET_ACCENT = { red: 0xc22a3e, black: 0x39415a, green: 0x139158 }
 export const CLOSE_SLACK_MS = 400
 /** How long the ball rolls on the card before the number shows. */
 export const ROLL_MS = 1500
-/** A card more messages than this up the channel goes up again under the next bet. */
+/**
+ * A card more messages than this up the channel goes up again under the
+ * next bet, at most once every REPOST_EVERY_MS (bot/kit.ts).
+ */
 export const REPOST_AFTER = 4
 
 /** The spots the card's quick buttons bet on, and Other bet. */
@@ -256,6 +259,8 @@ interface Spin {
   /** Its card in the channel, once posted. */
   card: Promise<Message | null> | null
   cardId: string | null
+  /** When its card last went up. */
+  postedAt: number
   /** Messages in the channel since its card went up. */
   after: number
   timer: { cancel(): void } | null
@@ -308,6 +313,7 @@ export function roulette(kit: Kit): Feature {
       table,
       card: null,
       cardId: null,
+      postedAt: 0,
       after: 0,
       timer: null,
       settler: member,
@@ -358,6 +364,7 @@ export function roulette(kit: Kit): Feature {
     )
     const message = await posting
     spin.cardId = message.id
+    spin.postedAt = Date.now()
     spin.after = 0
     if (old) void old.then((card) => card?.delete().catch(() => undefined))
     return message.createdTimestamp
@@ -393,8 +400,13 @@ export function roulette(kit: Kit): Feature {
       let at: number | null = null
       try {
         const shown = await payload(spin, last.member, spin.phase)
-        // A card the channel has buried goes up again under the bet; without a bet, it is edited where it is.
-        if (spin.card && !(under && spin.after > REPOST_AFTER)) at = await editCard(spin, shown)
+        // A card the channel has buried goes up again under the bet, if it has not just
+        // gone up; without a bet, it is edited where it is.
+        const buried =
+          under !== null &&
+          spin.after > REPOST_AFTER &&
+          Date.now() - spin.postedAt >= kit.repostEveryMs
+        if (spin.card && !buried) at = await editCard(spin, shown)
         if (at === null && under) at = await repost(spin, shown, under)
       } catch (error) {
         console.error(`[roulette] could not show round ${spin.table.roundNo}`, error)

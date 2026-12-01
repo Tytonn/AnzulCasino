@@ -24,7 +24,7 @@ import {
 import { CasinoError, type Member } from './casino.ts'
 import { called, type Settings } from './commands.ts'
 import { Click, codeOf, type CommandCall, type Feature, type Kit, refusalText } from './kit.ts'
-import { findPlayer, notFoundText } from './players.ts'
+import { notFoundText } from './players.ts'
 import type { Trace } from './timing.ts'
 import {
   ACCENT,
@@ -281,10 +281,10 @@ export function heist(kit: Kit): Feature {
     }
   }
 
-  function steal(member: Member, target: DiscordPlayer, key: string, trace: Trace) {
+  function steal(member: Member, targetId: string, key: string, trace: Trace) {
     return casino.call<StealResponse>('POST', '/api/heist/steal', {
       member,
-      body: { targetId: target.userId },
+      body: { targetId },
       key,
       sink: trace,
     })
@@ -318,19 +318,19 @@ export function heist(kit: Kit): Feature {
             timings.add(trace.sample(sent.createdTimestamp))
             return
           }
-          const list = await kit.players.fresh(member, trace)
-          const found = findPlayer(list.players, args)
+          // A player the bot already knows is robbed in one call; the casino checks the rest.
+          const found = await kit.players.find(member, args, trace)
           if (!found.ok) {
             trace.outcome = 'not_found'
             timings.add(trace.sample(await kit.hint(message, notFoundText(found, args))))
             return
           }
-          if (found.player.userId === list.me) {
+          if (found.player.discordId === member.id) {
             trace.outcome = 'self'
             timings.add(trace.sample(await kit.hint(message, 'You cannot rob yourself.')))
             return
           }
-          const done = await steal(member, found.player, `dc-${message.id}`, trace)
+          const done = await steal(member, found.player.userId, `dc-${message.id}`, trace)
           const sent = await kit.reply(
             message,
             stealView(done, member.displayName, found.player.displayName),
@@ -355,14 +355,17 @@ export function heist(kit: Kit): Feature {
           const trace = call.trace('rob')
           const click = new Click(interaction, trace, kit.deferAfterMs)
           try {
-            const list = await kit.players.fresh(member, trace)
-            const target = list.players.find((p) => p.userId === targetId)
-            if (!target) {
+            // The list the button came from names the target; the casino checks the rest.
+            const name =
+              kit.players.nameOf(targetId) ??
+              (await kit.players.fresh(member, trace)).players.find((p) => p.userId === targetId)
+                ?.displayName
+            if (!name) {
               timings.add(trace.sample(await click.notice('That player is not in this season.')))
               return
             }
-            const done = await steal(member, target, `dc-${interaction.id}`, trace)
-            const shown = await click.show(stealView(done, member.displayName, target.displayName))
+            const done = await steal(member, targetId, `dc-${interaction.id}`, trace)
+            const shown = await click.show(stealView(done, member.displayName, name))
             timings.add(trace.sample(shown))
           } catch (error) {
             if (!(error instanceof CasinoError)) throw error

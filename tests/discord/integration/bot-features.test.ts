@@ -74,6 +74,7 @@ function makeBot(extra: Partial<Deps> = {}) {
     later: timers.later,
     newsEveryMs: null,
     settingsEveryMs: null,
+    repostEveryMs: 0,
     ...extra,
   })
 }
@@ -226,10 +227,23 @@ describe('steals', () => {
     expect((await say(GINA, '.rob <@455555555555555555>')).text).toBe(
       '<@455555555555555555> has not played in the casino yet.',
     )
+    // The bot has just heard the season's players, so the steal asks the casino once.
+    calls.length = 0
     const steal = await say(GINA, `.rob <@${ALICE.id}>`)
     expect(steal.replyTo).not.toBeNull()
     expect(steal.text).toMatch(/^(🦹|🚓|🛡️) /)
     expect(steal.text).toContain('Alice')
+    expect(calls).toEqual(['POST /api/discord/heist/steal'])
+  })
+
+  it('asks the casino for the players again when a name is not on the list it has', async () => {
+    const bot = makeBot()
+    await say(ERIN, '.bal', bot)
+    // Heard of nobody called Zed yet: the bot asks for the list as it is now before saying so.
+    calls.length = 0
+    const nobody = await say(ERIN, '.rob zed', bot)
+    expect(nobody.text).toBe('Nobody called zed is playing this season.')
+    expect(calls).toEqual(['GET /api/discord/players'])
   })
 })
 
@@ -481,6 +495,22 @@ describe('roulette', () => {
     // The next bet updates the card where it now is.
     await say(DAVE, '.rl 25 even')
     expect(channel.visible.filter((p) => p.text.includes('Roulette ·'))).toEqual([moved])
+  })
+
+  it('moves the card down at most once in a while, so a rush of bets does not keep it jumping', async () => {
+    // A round of its own: the last test's is closed.
+    await testDb.query(
+      `update shared_rounds set closes_at = now() - interval '1 second' where settled_at is null`,
+    )
+    const slow = makeBot({ repostEveryMs: 60_000 })
+    await slow.onMessage(channel.type(DAVE, '.rl 25 black'))
+    const card = channel.last
+    for (let n = 0; n < 5; n++) await slow.onMessage(channel.type(ERIN, `chat ${n}`))
+    // Buried, but it went up a moment ago: the bet goes on the card where it is.
+    await slow.onMessage(channel.type(ERIN, '.rl 25 red'))
+    expect(card.deleted).toBe(false)
+    expect(channel.visible.filter((p) => p.text.includes('Roulette ·'))).toEqual([card])
+    expect(card.text).toContain('**Dave** 25 on Black\n**Erin** 25 on Red')
   })
 
   it('folds a rush of bets into one edit of the card', async () => {

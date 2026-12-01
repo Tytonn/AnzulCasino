@@ -45,6 +45,14 @@ export const TYPING_AFTER_MS = 1000
  * casino answered: its database is awake then anyway.
  */
 export const NEWS_EVERY_MS = 60_000
+/**
+ * Roulette's card goes up again under a bet when the channel has buried it
+ * (bot/roulette.ts), at most this often. In a rush every bet finds it
+ * buried, and each jump down is a new message, which Discord counts against
+ * the channel's limit and so slows every other answer there. In between, a
+ * bet edits the card where it is, a few messages up.
+ */
+export const REPOST_EVERY_MS = 6000
 
 export interface Deps {
   config: BotConfig
@@ -68,6 +76,8 @@ export interface Deps {
   newsEveryMs?: number | null
   /** How often the bot reads the casino's settings again after a call; null never. */
   settingsEveryMs?: number | null
+  /** How often roulette's card may go up again under a bet (bot/roulette.ts). Tests set 0. */
+  repostEveryMs?: number
 }
 
 /** Whether a member has the role, however Discord sent the member. */
@@ -338,6 +348,8 @@ export interface Kit {
   typingAfterMs: number
   /** How often to ask for news after a call; null never. */
   newsEveryMs: number | null
+  /** How often roulette's card may go up again under a bet. */
+  repostEveryMs: number
   /** The casino's command words and settings as the bot last heard them. */
   settings(): Settings
   /** Answers a typed command in public, for good. Typing stops first: a reply ends the wait. */
@@ -439,6 +451,7 @@ export function createKit(deps: Deps, settings: () => Settings = () => DEFAULT_S
     hintMs,
     typingAfterMs,
     newsEveryMs: deps.newsEveryMs === undefined ? NEWS_EVERY_MS : deps.newsEveryMs,
+    repostEveryMs: deps.repostEveryMs ?? REPOST_EVERY_MS,
     settings,
     reply,
     hint,
