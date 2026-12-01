@@ -37,7 +37,7 @@ import {
 } from '../shared/games/roulette.ts'
 import { CasinoError, type Member } from './casino.ts'
 import { called } from './commands.ts'
-import type { Motion } from './emojis.ts'
+import type { Emojis } from './emojis.ts'
 import { codeOf, type Feature, type Kit, refusalText } from './kit.ts'
 import type { Trace } from './timing.ts'
 import {
@@ -146,9 +146,7 @@ export interface SpinViewInput {
   phase: SpinPhase
   /** Each player's name, by player id. */
   names: ReadonlyMap<string, string>
-  pocket: (n: number) => string
-  /** The ball running round the wheel while the number is drawn. */
-  moving: (motion: Motion) => string
+  emojis: Emojis
 }
 
 /** A quick bet's button: the round and the spot, or `any` for Other bet. */
@@ -160,7 +158,7 @@ export function quickId(spinId: number, spot: string): string {
 export function spinView(input: SpinViewInput): Payload {
   const { table, names } = input
   const nameOf = (userId: string) => plainName(names.get(userId) ?? 'A player')
-  const head = `### 🎡 Roulette · Round ${table.roundNo}`
+  const head = `### ${input.emojis.mark('wheel')} Roulette · Round ${table.roundNo}`
   const total = tableTotal(table)
   const number = tableNumber(table)
 
@@ -176,7 +174,7 @@ export function spinView(input: SpinViewInput): Payload {
     return container(POCKET_ACCENT[pocketColor(number)], [
       text(head),
       // The ball shows the number; the word says its color for anyone who cannot see it.
-      text(`## ${input.pocket(number)} ${COLOR_NAMES[pocketColor(number)]}`),
+      text(`## ${input.emojis.pocket(number)} ${COLOR_NAMES[pocketColor(number)]}`),
       divider,
       text(playerLines(lines) || 'Nobody bet on this round.'),
       text(`-# ${formatChips(total)} bet · ${formatChips(paid)} paid back`),
@@ -192,7 +190,7 @@ export function spinView(input: SpinViewInput): Payload {
   if (input.phase === 'rolling') {
     return container(ACCENT.play, [
       text(`${head}\n-# No more bets. The ball is rolling…`),
-      text(`## ${input.moving('roll')}`),
+      text(`## ${input.emojis.moving('roll')}`),
       divider,
       text(bets),
       text(footer),
@@ -334,13 +332,7 @@ export function roulette(kit: Kit): Feature {
       member,
       spin.table.rounds.map((round) => round.userId),
     )
-    return spinView({
-      table: spin.table,
-      phase,
-      names,
-      pocket: kit.emojis.pocket,
-      moving: kit.emojis.moving,
-    })
+    return spinView({ table: spin.table, phase, names, emojis: kit.emojis })
   }
 
   /** Edits the card, if it is up. Never throws: a card that cannot be edited stays as it was. */

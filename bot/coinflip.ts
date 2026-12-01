@@ -17,7 +17,7 @@ import { type CoinflipDetail, SIDE_NAMES, type Side } from '../shared/games/coin
 import type { PlayResult } from '../shared/rounds.ts'
 import { type CallSink, CasinoError, type Member } from './casino.ts'
 import { called, splitSide } from './commands.ts'
-import type { CoinFace, Motion } from './emojis.ts'
+import type { Emojis } from './emojis.ts'
 import { codeOf, type Feature, type Kit, refusalText } from './kit.ts'
 import { ACCENT, button, container, type Payload, plainName, row, signed, text } from './ui.ts'
 
@@ -43,9 +43,7 @@ export interface FlipInput {
   call: Side
   /** The bet: as typed while the coin is up, the stake once it lands. */
   bet: string
-  coin: (face: CoinFace) => string
-  /** The coin turning over while it is in the air. */
-  moving: (motion: Motion) => string
+  emojis: Emojis
   /** Null while the coin is in the air. */
   landed: {
     face: Side
@@ -83,7 +81,7 @@ export function flipView(input: FlipInput): Payload {
   if (!landed) {
     return container(ACCENT.play, [
       text(head),
-      text(`## ${input.moving('flip')}`),
+      text(`## ${input.emojis.moving('flip')}`),
       text(`${name} calls **${input.call}** for **${plainName(input.bet)}**… the coin is up.`),
     ])
   }
@@ -112,7 +110,7 @@ export function flipView(input: FlipInput): Payload {
     })
   return container(won ? ACCENT.win : ACCENT.loss, [
     text(head),
-    text(`## ${input.coin(landed.face)} ${SIDE_NAMES[landed.face]}`),
+    text(`## ${input.emojis.coin(landed.face)} ${SIDE_NAMES[landed.face]}`),
     text(`${result}\n-# ${notes.join(' · ')}`),
     row([again('heads'), again('tails')]),
   ])
@@ -157,8 +155,7 @@ export function coinflip(kit: Kit): Feature {
       ownerId: member.id,
       call: side,
       bet: String(done.round.stake),
-      coin: kit.emojis.coin,
-      moving: kit.emojis.moving,
+      emojis: kit.emojis,
       landed: {
         face,
         stake: done.round.stake,
@@ -200,8 +197,7 @@ export function coinflip(kit: Kit): Feature {
             ownerId: member.id,
             call: side,
             bet: split.rest,
-            coin: kit.emojis.coin,
-            moving: kit.emojis.moving,
+            emojis: kit.emojis,
             landed: null,
           }),
         )
@@ -255,8 +251,7 @@ export function coinflip(kit: Kit): Feature {
                 ownerId: member.id,
                 call: action.side,
                 bet: formatChips(action.bet),
-                coin: kit.emojis.coin,
-                moving: kit.emojis.moving,
+                emojis: kit.emojis,
                 landed: null,
               }),
               withResponse: true,

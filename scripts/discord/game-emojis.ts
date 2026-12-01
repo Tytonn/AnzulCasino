@@ -1,15 +1,16 @@
 /**
  * Draws the Discord bot's coin and roulette emojis (bot/emojis.ts) into
- * bot/assets/coins/, bot/assets/pockets/ and bot/assets/motion/: the coin's
- * two faces and the coin spinning edge on, a ball for each of roulette's 37
- * numbers, and two that move: the coin turning over in the air and the ball
- * running round the wheel. Each is 128x128 with a clear background, the size
- * Discord takes for an emoji: a PNG, or a looping GIF for the two that move.
- * Run it again only when the art changes, then raise COIN_ART_VERSION,
- * POCKET_ART_VERSION or MOTION_ART_VERSION so the bot swaps its emojis.
+ * bot/assets/coins/, pockets/, marks/ and motion/: the coin's two faces and
+ * the coin spinning edge on, a ball for each of roulette's 37 numbers, the
+ * wheel at rest for roulette's heading, and two that move: the coin turning
+ * over in the air and the ball running round the wheel. Each is 128x128 with
+ * a clear background, the size Discord takes for an emoji: a PNG, or a
+ * looping GIF for the two that move. Run it again only when the art changes,
+ * then raise the set's COIN_, POCKET_, MARK_ or MOTION_ART_VERSION so the
+ * bot swaps its emojis.
  *
  *   node scripts/discord/game-emojis.ts                  every set
- *   node scripts/discord/game-emojis.ts motion           only the named sets
+ *   node scripts/discord/game-emojis.ts marks motion     only the named sets
  *
  * The GIFs are put together by ffmpeg, which has to be on the PATH.
  *
@@ -28,7 +29,14 @@ import { promisify } from 'node:util'
 
 import { chromium } from '@playwright/test'
 
-import { ALL_POCKETS, ART, COIN_FACES, type CoinFace, MOTIONS } from '../../bot/emojis.ts'
+import {
+  ALL_POCKETS,
+  ART,
+  COIN_FACES,
+  type CoinFace,
+  type Motion,
+  MOTIONS,
+} from '../../bot/emojis.ts'
 import { pocketColor, POCKETS, WHEEL_ORDER } from '../../shared/games/roulette.ts'
 
 const ROOT = join(import.meta.dirname, '..', '..')
@@ -152,9 +160,10 @@ function ballSvg(key: string): string {
 
 // ---------------------------------------------------------------- in motion
 
-/** A GIF's frame time is in hundredths of a second. */
-interface Motion {
+/** A looping picture, drawn frame by frame. */
+interface Loop {
   frames: number
+  /** Each frame's time, in hundredths of a second (a GIF's unit). */
   delay: number
   frame(i: number): string
 }
@@ -167,11 +176,13 @@ const COIN_THICK = 9
  * second: its face squashed as it turns, its rim showing on the side that
  * turns away, darker the further it has turned from the light.
  */
-const FLIP: Motion = {
+const FLIP: Loop = {
   frames: 16,
   delay: 3,
   frame(i) {
-    const turn = (2 * Math.PI * i) / this.frames
+    // The loop starts mid-turn: where Discord shows only the first frame, the
+    // coin is plainly in the air, not landed on heads.
+    const turn = (2 * Math.PI * (i + 3)) / this.frames
     const facing = Math.cos(turn)
     const face = facing >= 0 ? 'heads' : 'tails'
     const squash = Math.max(Math.abs(facing), 0.05)
@@ -231,29 +242,42 @@ const TRAIL = [
  * The ball goes round twice a loop; the turret looks the same every quarter
  * turn, so a quarter turn a loop joins up.
  */
-const ROLL: Motion = {
+const ROLL: Loop = {
   frames: 24,
   delay: 5,
   frame(i) {
     const t = i / this.frames
-    const turret = 90 * t
-    const ball = -720 * t
-    const pockets = WHEEL_ORDER.map((n, k) => {
-      const d = sector(23, 38, k * SLOT - SLOT / 2, k * SLOT + SLOT / 2)
-      return `<path d="${d}" fill="${POCKET[pocketColor(n)]}" stroke="${WHEEL.fret}" stroke-width="0.4"/>`
-    }).join('')
-    const spokes = [0, 90, 180, 270]
-      .map((deg) => {
-        const tip = at(14, deg + turret)
-        return `<line x1="50" y1="50" x2="${tip.x}" y2="${tip.y}" stroke="${WHEEL.metal}" stroke-width="3.2" stroke-linecap="round"/>`
-      })
-      .join('')
-    const trail = TRAIL.map(({ back, opacity, r }) => {
-      const p = at(BALL_TRACK, ball + back)
-      return `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${WHEEL.ball}" fill-opacity="${opacity}"/>`
-    }).join('')
-    const now = at(BALL_TRACK, ball)
-    return `
+    return wheelSvg({ turret: 90 * t, ball: { r: BALL_TRACK, at: -720 * t }, trail: true })
+  },
+}
+
+/** Where the ball rests in the still wheel: in a pocket, as on the site's. */
+const BALL_REST = 30.5
+
+/** The wheel at rest, the mark in roulette's heading: the ball in a pocket, as on the site. */
+function restingWheel(): string {
+  return wheelSvg({ turret: 0, ball: { r: BALL_REST, at: 6 * SLOT }, trail: false })
+}
+
+function wheelSvg(o: { turret: number; ball: { r: number; at: number }; trail: boolean }): string {
+  const pockets = WHEEL_ORDER.map((n, k) => {
+    const d = sector(23, 38, k * SLOT - SLOT / 2, k * SLOT + SLOT / 2)
+    return `<path d="${d}" fill="${POCKET[pocketColor(n)]}" stroke="${WHEEL.fret}" stroke-width="0.4"/>`
+  }).join('')
+  const spokes = [0, 90, 180, 270]
+    .map((deg) => {
+      const tip = at(14, deg + o.turret)
+      return `<line x1="50" y1="50" x2="${tip.x}" y2="${tip.y}" stroke="${WHEEL.metal}" stroke-width="3.2" stroke-linecap="round"/>`
+    })
+    .join('')
+  const trail = o.trail
+    ? TRAIL.map(({ back, opacity, r }) => {
+        const p = at(o.ball.r, o.ball.at + back)
+        return `<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${WHEEL.ball}" fill-opacity="${opacity}"/>`
+      }).join('')
+    : ''
+  const now = at(o.ball.r, o.ball.at)
+  return `
     <g transform="scale(${SIZE / 100})">
       <circle cx="50" cy="50" r="49.6" fill="${LINE}"/>
       <circle cx="50" cy="50" r="48.4" fill="${WHEEL.rim}" stroke="${WHEEL.rimEdge}" stroke-width="1.6"/>
@@ -265,10 +289,9 @@ const ROLL: Motion = {
       ${trail}
       <circle cx="${now.x}" cy="${now.y}" r="${BALL_R}" fill="${WHEEL.ball}"/>
     </g>`
-  },
 }
 
-const MOTION_ART: Record<(typeof MOTIONS)[number], Motion> = { flip: FLIP, roll: ROLL }
+const LOOPS: Record<Motion, Loop> = { flip: FLIP, roll: ROLL }
 
 /** Discord refuses an emoji over 256 KiB. */
 const EMOJI_MOST_BYTES = 256 * 1024
@@ -295,7 +318,8 @@ try {
     await writeFile(file, await page.locator('svg').screenshot({ omitBackground: true }))
   }
   const named = process.argv.slice(2)
-  const wanted = (set: 'coins' | 'pockets' | 'motion') => named.length === 0 || named.includes(set)
+  const wanted = (set: 'coins' | 'pockets' | 'marks' | 'motion') =>
+    named.length === 0 || named.includes(set)
   if (wanted('coins')) {
     await mkdir(ART.coins.dir, { recursive: true })
     for (const face of COIN_FACES) await draw(coinSvg(face), join(ART.coins.dir, `${face}.png`))
@@ -306,19 +330,24 @@ try {
     for (const key of ALL_POCKETS) await draw(ballSvg(key), join(ART.pockets.dir, `${key}.png`))
     console.log(`Drew ${ALL_POCKETS.length} balls into ${ART.pockets.dir}`)
   }
+  if (wanted('marks')) {
+    await mkdir(ART.marks.dir, { recursive: true })
+    await draw(restingWheel(), join(ART.marks.dir, 'wheel.png'))
+    console.log(`Drew the wheel into ${ART.marks.dir}`)
+  }
   if (wanted('motion')) {
     await mkdir(ART.motion.dir, { recursive: true })
     for (const key of MOTIONS) {
-      const motion = MOTION_ART[key]
+      const loop = LOOPS[key]
       const frames = await mkdtemp(join(tmpdir(), `emoji-${key}-`))
       try {
-        for (let i = 0; i < motion.frames; i++) {
-          await draw(motion.frame(i), join(frames, `${String(i).padStart(3, '0')}.png`))
+        for (let i = 0; i < loop.frames; i++) {
+          await draw(loop.frame(i), join(frames, `${String(i).padStart(3, '0')}.png`))
         }
         const gif = join(ART.motion.dir, `${key}.gif`)
         // One palette for the whole loop; a GIF pixel is clear or not, so the edge is cut at half.
         await run('ffmpeg', [
-          ...['-v', 'error', '-y', '-framerate', `100/${motion.delay}`],
+          ...['-v', 'error', '-y', '-framerate', `100/${loop.delay}`],
           ...['-i', join(frames, '%03d.png')],
           '-filter_complex',
           '[0:v]split[a][b];[a]palettegen=reserve_transparent=1:stats_mode=full[p];' +
@@ -328,7 +357,7 @@ try {
         const { size } = await stat(gif)
         if (size > EMOJI_MOST_BYTES)
           throw new Error(`${gif} is ${size} bytes, over Discord's limit`)
-        console.log(`Drew ${gif}: ${motion.frames} frames, ${Math.round(size / 1024)} KiB`)
+        console.log(`Drew ${gif}: ${loop.frames} frames, ${Math.round(size / 1024)} KiB`)
       } finally {
         await rm(frames, { recursive: true, force: true })
       }

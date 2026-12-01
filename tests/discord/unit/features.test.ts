@@ -25,7 +25,7 @@ import { type FlipInput, flipId, flipView, parseFlipId } from '../../../bot/coin
 import { CasinoError } from '../../../bot/casino.ts'
 import { DEFAULT_SETTINGS } from '../../../bot/commands.ts'
 import { collectView, incomeView } from '../../../bot/economy.ts'
-import { coinAsText, motionAsText, pocketAsText } from '../../../bot/emojis.ts'
+import { textEmojis } from '../../../bot/emojis.ts'
 import { robId, stealView, targetsView, vaultView } from '../../../bot/heist.ts'
 import { forDiscord, refusalText } from '../../../bot/kit.ts'
 import { asSentence, type DropCard, dropId, dropView, newsView } from '../../../bot/news.ts'
@@ -323,8 +323,7 @@ describe('the coin flip', () => {
         ownerId: OWNER,
         call: 'heads',
         bet: '50',
-        coin: coinAsText,
-        moving: motionAsText,
+        emojis: textEmojis,
         landed: result,
         ...extra,
       }),
@@ -441,7 +440,7 @@ describe('roulette', () => {
     ['u2', 'Alice'],
   ])
   const spin = (table: RouletteTable, phase: SpinPhase) =>
-    card(spinView({ table, phase, names, pocket: pocketAsText, moving: motionAsText }))
+    card(spinView({ table, phase, names, emojis: textEmojis }))
 
   it('reads bets as the site’s message box does', () => {
     expect(readBets('50 red', '.rl')).toEqual({ ok: true, bets: [{ amount: '50', spot: 'red' }] })

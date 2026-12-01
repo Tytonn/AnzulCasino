@@ -1,8 +1,8 @@
 /**
  * The bot's settings (bot/config.ts), which say in plain words what is
  * missing or wrong, and its emojis (bot/emojis.ts): one picture for each
- * card and the back, the coin's faces and each roulette number, and the two
- * that move, small enough for Discord, uploaded once per app.
+ * card and the back, the coin's faces, each roulette number and the wheel,
+ * and the two that move, small enough for Discord, uploaded once per app.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -24,6 +24,7 @@ import {
   artName,
   BotEmojis,
   coinAsText,
+  markAsText,
   motionAsText,
   pocketAsText,
   textEmojis,
@@ -132,6 +133,7 @@ describe('emojis', () => {
     expect(ART.cards.dir).toBe(CARDS_DIR)
     expect(ART.coins.keys).toEqual(['heads', 'tails', 'edge'])
     expect(ART.pockets.keys).toHaveLength(37)
+    expect(ART.marks.keys).toEqual(['wheel'])
     expect(ART.motion.keys).toEqual(['flip', 'roll'])
     for (const set of Object.values(ART)) {
       for (const key of set.keys) {
@@ -152,7 +154,7 @@ describe('emojis', () => {
       }
     }
     // Every set has its own letter: an old version is told apart from another set's.
-    expect(new Set(Object.values(ART).map((set) => set.letter)).size).toBe(4)
+    expect(new Set(Object.values(ART).map((set) => set.letter)).size).toBe(5)
   })
 
   it('names each emoji after its card and the art version, within Discord’s rules', () => {
@@ -173,6 +175,7 @@ describe('emojis', () => {
     expect(pocketAsText(32)).toBe('🔴 32')
     expect(motionAsText('flip')).toBe('🪙')
     expect(motionAsText('roll')).toBe('🎡')
+    expect(markAsText('wheel')).toBe('🎡')
     const fresh = new BotEmojis()
     expect([
       fresh.card('Qd'),
@@ -180,12 +183,14 @@ describe('emojis', () => {
       fresh.pocket(1),
       fresh.moving('flip'),
       fresh.moving('roll'),
+      fresh.mark('wheel'),
     ]).toEqual([
       textEmojis.card('Qd'),
       textEmojis.coin('heads'),
       textEmojis.pocket(1),
       textEmojis.moving('flip'),
       textEmojis.moving('roll'),
+      textEmojis.mark('wheel'),
     ])
   })
 
@@ -233,16 +238,17 @@ describe('emojis', () => {
       const emojis = new BotEmojis()
       await emojis.sync(application)
       expect(deleted).toEqual([oldCard, oldCoin])
-      expect(created).toHaveLength(53 + 3 + 37 + 2 - 1)
+      expect(created).toHaveLength(53 + 3 + 37 + 1 + 2 - 1)
       expect(created).not.toContain(have)
       expect(created).toContain('k1_edge')
       expect(created).toContain('r1_36')
       expect(created).toContain('m1_flip')
-      expect(emojis.ready).toBeGreaterThanOrEqual(95)
+      expect(emojis.ready).toBeGreaterThanOrEqual(96)
       expect(emojis.card('As')).toMatch(new RegExp(`^<:${have}:\\d+>$`))
       expect(emojis.card('back')).toMatch(/^<:c\d+_back:\d+>$/)
       expect(emojis.coin('tails')).toMatch(/^<:k1_tails:\d+>$/)
       expect(emojis.pocket(0)).toMatch(/^<:r1_0:\d+>$/)
+      expect(emojis.mark('wheel')).toMatch(/^<:w1_wheel:\d+>$/)
       // The two that move are written with an `a`, or Discord shows them standing still.
       expect(emojis.moving('flip')).toMatch(/^<a:m1_flip:\d+>$/)
       expect(emojis.moving('roll')).toMatch(/^<a:m1_roll:\d+>$/)
@@ -261,7 +267,7 @@ describe('emojis', () => {
       expect(emojis.pocket(18)).toMatch(/^<:/)
       // A moving one Discord refused shows as its still picture: the coin edge on, the wheel.
       expect(emojis.moving('flip')).toMatch(/^<:k1_edge:\d+>$/)
-      expect(emojis.moving('roll')).toBe('🎡')
+      expect(emojis.moving('roll')).toMatch(/^<:w1_wheel:\d+>$/)
       expect(console.error).toHaveBeenCalledTimes(4)
     })
   })

@@ -1,15 +1,15 @@
 /**
- * The bot's own emojis (application emojis): the cards, the coin and the
- * roulette numbers, drawn from the site's art by scripts/discord/ into
- * bot/assets/, and two that move: the coin turning over in the air and the
- * ball running round the wheel. On start the bot uploads whichever are
- * missing, once per Discord application; an app may own 2,000. Until one is
- * there, it shows as text: `A♠`, 👑, 🔴 17. A moving one shows as its still
- * picture until then.
+ * The bot's own emojis (application emojis): the cards, the coin, the
+ * roulette numbers and the wheel, drawn from the site's art by
+ * scripts/discord/ into bot/assets/, and two that move: the coin turning
+ * over in the air and the ball running round the wheel. On start the bot
+ * uploads whichever are missing, once per Discord application; an app may
+ * own 2,000. Until one is there, it shows as text: `A♠`, 👑, 🔴 17, 🎡. A
+ * moving one shows as its still picture until then.
  *
  * Each set has a letter and an art version in its emojis' names (c1_As,
- * k1_heads, r1_17, m1_flip). Raise a set's version when its art changes: the
- * bot then uploads the new pictures and deletes the old.
+ * k1_heads, r1_17, w1_wheel, m1_flip). Raise a set's version when its art
+ * changes: the bot then uploads the new pictures and deletes the old.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -27,6 +27,9 @@ export type CoinFace = Side | 'edge'
 /** The two that move: the coin turning over in the air, and the ball running round the wheel. */
 export type Motion = 'flip' | 'roll'
 
+/** A game's mark in its card's heading: roulette's wheel. */
+export type Mark = 'wheel'
+
 export interface Emojis {
   card(card: Card | 'back'): string
   coin(face: CoinFace): string
@@ -34,6 +37,8 @@ export interface Emojis {
   pocket(n: number): string
   /** The coin in the air or the ball rolling, moving where Discord plays animated emojis. */
   moving(motion: Motion): string
+  /** A game's mark, for its heading. */
+  mark(mark: Mark): string
 }
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -50,10 +55,12 @@ interface ArtSet<K extends string> {
 
 export const COIN_ART_VERSION = 1
 export const POCKET_ART_VERSION = 1
+export const MARK_ART_VERSION = 1
 export const MOTION_ART_VERSION = 1
 
 export const COIN_FACES: readonly CoinFace[] = ['heads', 'tails', 'edge']
 export const ALL_POCKETS: readonly string[] = Array.from({ length: POCKETS }, (_, n) => String(n))
+export const MARKS: readonly Mark[] = ['wheel']
 export const MOTIONS: readonly Motion[] = ['flip', 'roll']
 
 export const ART = {
@@ -65,6 +72,7 @@ export const ART = {
     dir: join(ASSETS, 'pockets'),
     keys: ALL_POCKETS,
   },
+  marks: { letter: 'w', version: MARK_ART_VERSION, dir: join(ASSETS, 'marks'), keys: MARKS },
   motion: {
     letter: 'm',
     version: MOTION_ART_VERSION,
@@ -99,8 +107,16 @@ export function pocketAsText(n: number): string {
   return `${POCKET_DOTS[pocketColor(n)]} ${n}`
 }
 
+/** The wheel as text: a fairground wheel is the nearest emoji. */
+const MARK_TEXT: Record<Mark, string> = { wheel: '🎡' }
+
+/** A game's mark as text. */
+export function markAsText(mark: Mark): string {
+  return MARK_TEXT[mark]
+}
+
 /** The coin up as text, and the ball as the wheel. */
-const MOTION_TEXT: Record<Motion, string> = { flip: COIN_TEXT.edge, roll: '🎡' }
+const MOTION_TEXT: Record<Motion, string> = { flip: COIN_TEXT.edge, roll: MARK_TEXT.wheel }
 
 /** The coin in the air or the ball rolling, as text. */
 export function motionAsText(motion: Motion): string {
@@ -113,6 +129,7 @@ export const textEmojis: Emojis = {
   coin: coinAsText,
   pocket: pocketAsText,
   moving: motionAsText,
+  mark: markAsText,
 }
 
 export class BotEmojis implements Emojis {
@@ -142,7 +159,9 @@ export class BotEmojis implements Emojis {
   /** The moving picture, or the still one if it is missing: the coin edge on, or the wheel. */
   readonly moving = (motion: Motion): string =>
     this.drawn(this.sets.motion, motion) ??
-    (motion === 'flip' ? this.coin('edge') : motionAsText(motion))
+    (motion === 'flip' ? this.coin('edge') : this.mark('wheel'))
+
+  readonly mark = (mark: Mark): string => this.drawn(this.sets.marks, mark) ?? markAsText(mark)
 
   /** How many of the bot's emojis are ready. */
   get ready(): number {
