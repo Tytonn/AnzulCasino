@@ -11,6 +11,7 @@
  */
 import {
   COLD_AFTER_SECONDS,
+  type DiscordJoined,
   snowflakeTime,
   type TimingKind,
   type TimingSample,
@@ -33,6 +34,8 @@ export class Trace implements CallSink {
   idleSeconds: number | null = null
   deferred = false
   outcome = 'ok'
+  /** Set by the router: what to do when the casino takes a new member in on this command's way. */
+  joined?: (joined: DiscordJoined) => void
 
   constructor(kind: TimingKind, name: string, eventId: string, receivedAt = Date.now()) {
     this.kind = kind

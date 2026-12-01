@@ -190,17 +190,44 @@ describe('a hand of blackjack', () => {
     )
     expect(player?.display_name).toBe('Erin')
 
-    const hand = channel.last
+    // A welcome first, once: their chips, where to start, and How to play.
+    const [welcome, hand] = channel.visible.slice(-2)
+    if (!welcome || !hand) throw new Error('Expected a welcome and a hand')
+    expect(welcome.replyTo).toBeNull()
+    expect(welcome.text).toBe(
+      [
+        '### 👋 Welcome to Anzul Casino, Erin',
+        'You start this season with **1,000 chips**. Every game plays right here: type a command, and its card comes up with buttons.',
+        '-# Try `.bj 100` or `.flip 50 heads` · `.work` when you run low',
+      ].join('\n'),
+    )
+    expect(welcome.buttons.map((b) => b.label)).toEqual(['How to play'])
+
+    expect(hand).toBe(channel.last)
     expect(hand.replyTo).not.toBeNull()
     expect(hand.text).toBe(
       [
-        '### Blackjack · Erin',
+        '### 🃏 Blackjack · Erin',
         'Dealer **7**\n## `7♥` `??`',
         'Erin **14**\n## `9♠` `5♦`',
         '-# Bet 100 · 900 left',
       ].join('\n'),
     )
     expect(hand.buttons.map((b) => b.label)).toEqual(['Hit', 'Stand', 'Double'])
+
+    // How to play shows the help to whoever presses it, only them, and asks the casino nothing.
+    const before = calls.length
+    const press = channel.click(ALICE, welcome, welcome.button('How to play'))
+    await bot.onInteraction(press.interaction)
+    expect(press.answers).toEqual(['reply (only them)'])
+    expect(channel.whispersTo(ALICE).at(-1)?.text).toContain('### 🎰 Anzul Casino')
+    expect(calls.length).toBe(before)
+
+    // Erin is known now: the next command brings no welcome.
+    const posts = channel.visible.length
+    await bot.onMessage(channel.type(ERIN, '.bal'))
+    expect(channel.visible).toHaveLength(posts + 1)
+    expect(channel.last.text).toMatch(/^👛 \*\*Erin\*\* has/)
   })
 
   it('plays out on its message: a click edits it, the dealer’s cards turn, and Deal again deals under it', async () => {
@@ -555,8 +582,11 @@ describe('work, balance and hints', () => {
     await bot.onMessage(work)
     const paid = channel.last
     expect(paid.text).toMatch(
-      /^\*\*Bob\*\* .+ \*\*\+\d+\*\*\n-# 💼 Work again <t:\d+:R> · Balance [\d,]+$/,
+      /^💼 \*\*Bob\*\* .+ \*\*\+\d+\*\*\n-# Work again <t:\d+:R> · Balance [\d,]+$/,
     )
+    // Bob's first command: his welcome went up just before.
+    const welcome = channel.visible.at(-2)
+    expect(welcome?.text).toMatch(/^### 👋 Welcome to Anzul Casino, Bob\n/)
 
     await bot.onMessage(channel.type(BOB, '.w'))
     const cooldown = channel.last
@@ -565,7 +595,7 @@ describe('work, balance and hints', () => {
     await bot.onMessage(channel.type(BOB, '.bal'))
     const balance = channel.last
     expect(balance.text).toMatch(
-      /^\*\*Bob\*\* has \*\*[\d,]+ chips\*\*\n-# Vault 0 · Base rank · \d+(st|nd|rd|th) of \d+ · Test season ends <t:\d+:R>$/,
+      /^👛 \*\*Bob\*\* has \*\*[\d,]+ chips\*\*\n-# Vault 0 · Base rank · \d+(st|nd|rd|th) of \d+ · Test season ends <t:\d+:R>$/,
     )
 
     await bot.onMessage(channel.type(BOB, '.bj'))
@@ -584,7 +614,7 @@ describe('work, balance and hints', () => {
     expect(channel.last).toBe(broke)
 
     await sleep(HINT_MS * 2)
-    expect(channel.visible).toEqual([paid, balance])
+    expect(channel.visible).toEqual([welcome, paid, balance])
     for (const post of [cooldown, howTo, typo, broke]) expect(post.deleted).toBe(true)
   })
 })

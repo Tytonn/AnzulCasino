@@ -57,6 +57,8 @@ export interface CallRecord {
 
 export interface CallSink {
   record(call: CallRecord): void
+  /** The casino took the member in on the way: their first command, or their first this season. */
+  joined?(joined: DiscordJoined): void
 }
 
 export interface CallOptions {
@@ -194,7 +196,13 @@ export class Casino {
       member,
       body: { username: member.username, displayName: member.displayName },
       sink,
-    }).finally(() => this.joining.delete(member.id))
+    })
+      .then((answer) => {
+        // Told once, to the call that asked: two first commands at once share one join.
+        sink?.joined?.(answer)
+        return answer
+      })
+      .finally(() => this.joining.delete(member.id))
     this.joining.set(member.id, joined)
     return joined
   }

@@ -1,10 +1,13 @@
 /**
  * Draws the Discord bot's card emojis (bot/cards.ts) into bot/assets/cards/:
  * the 52 faces and a back, each a 128x128 PNG with a clear background, the
- * size Discord takes for an emoji. Run it again only when the art changes,
- * then raise CARD_ART_VERSION so the bot swaps its emojis.
+ * size Discord takes for an emoji, and blackjack's mark for its heading
+ * into bot/assets/marks/: the king of hearts and the ace of spades, fanned.
+ * Run it again only when the art changes, then raise CARD_ART_VERSION (or
+ * MARK_ART_VERSION for the mark) so the bot swaps its emojis.
  *
- *   node scripts/discord/card-emojis.ts
+ *   node scripts/discord/card-emojis.ts         the cards and the mark
+ *   node scripts/discord/card-emojis.ts mark    only the mark
  *
  * The art follows the site's cards (src/games/blackjack/Card.tsx and
  * src/theme/games/blackjack.css): the same paper, ink, reds, suit shapes and
@@ -18,6 +21,7 @@ import { join } from 'node:path'
 import { chromium } from '@playwright/test'
 
 import { ALL_CARDS, CARDS_DIR } from '../../bot/cards.ts'
+import { ART } from '../../bot/emojis.ts'
 import { type Card, rankLabel, type Suit, suitOf } from '../../shared/games/blackjack.ts'
 
 // The card colors, as in src/theme/games/blackjack.css.
@@ -105,10 +109,29 @@ function back(): string {
       transform="translate(${SIZE / 2 - mark / 2} ${SIZE / 2 - mark / 2 - 2}) scale(${mark / 64})"/>`
 }
 
-function svg(card: Card | 'back'): string {
-  const body = card === 'back' ? back() : face(card)
+/**
+ * Blackjack's mark: the king of hearts behind the ace of spades, fanned from
+ * their foot, the ace lifted off the king by a soft shadow. At the size of a
+ * heading it reads as two cards, one red and one black.
+ */
+function fan(): string {
+  return `
+    <defs>
+      <filter id="lift" x="-25%" y="-25%" width="150%" height="150%">
+        <feDropShadow dx="-3" dy="2" stdDeviation="2.5" flood-color="#000" flood-opacity="0.4"/>
+      </filter>
+    </defs>
+    <g transform="translate(${SIZE / 2} ${SIZE / 2}) scale(0.74) translate(${-SIZE / 2 + 3} ${-SIZE / 2 - 4})">
+      <g transform="rotate(-15 ${SIZE / 2} 126) translate(-13 0)">${face('Kh')}</g>
+      <g filter="url(#lift)" transform="rotate(11 ${SIZE / 2} 126) translate(13 0)">${face('As')}</g>
+    </g>`
+}
+
+function svg(body: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}">${body}</svg>`
 }
+
+const onlyMark = process.argv.slice(2).includes('mark')
 
 const browser = await chromium.launch()
 try {
@@ -116,16 +139,23 @@ try {
     viewport: { width: SIZE, height: SIZE },
     deviceScaleFactor: 1,
   })
-  await mkdir(CARDS_DIR, { recursive: true })
-  for (const card of ALL_CARDS) {
+  const draw = async (body: string, file: string) => {
     await page.setContent(
-      `<!doctype html><html><body style="margin:0;background:transparent">${svg(card)}</body></html>`,
+      `<!doctype html><html><body style="margin:0;background:transparent">${svg(body)}</body></html>`,
     )
     await page.evaluate('document.fonts.ready')
-    const png = await page.locator('svg').screenshot({ omitBackground: true })
-    await writeFile(join(CARDS_DIR, `${card}.png`), png)
+    await writeFile(file, await page.locator('svg').screenshot({ omitBackground: true }))
   }
-  console.log(`Drew ${ALL_CARDS.length} cards into ${CARDS_DIR}`)
+  if (!onlyMark) {
+    await mkdir(CARDS_DIR, { recursive: true })
+    for (const card of ALL_CARDS) {
+      await draw(card === 'back' ? back() : face(card), join(CARDS_DIR, `${card}.png`))
+    }
+    console.log(`Drew ${ALL_CARDS.length} cards into ${CARDS_DIR}`)
+  }
+  await mkdir(ART.marks.dir, { recursive: true })
+  await draw(fan(), join(ART.marks.dir, 'cards.png'))
+  console.log(`Drew blackjack's mark into ${ART.marks.dir}`)
 } finally {
   await browser.close()
 }

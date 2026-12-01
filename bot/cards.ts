@@ -6,7 +6,15 @@
  */
 import { join } from 'node:path'
 
-import { type Card, DECK, rankLabel, suitOf } from '../shared/games/blackjack.ts'
+import {
+  type Card,
+  DECK,
+  type Rank,
+  rankLabel,
+  rankOf,
+  type Suit,
+  suitOf,
+} from '../shared/games/blackjack.ts'
 
 /** Raise it when the art changes: the bot then uploads the new set and deletes the old. */
 export const CARD_ART_VERSION = 1
@@ -16,9 +24,32 @@ export const CARDS_DIR = join(import.meta.dirname, 'assets', 'cards')
 /** Every picture: the 52 faces and the back. */
 export const ALL_CARDS: readonly (Card | 'back')[] = [...DECK, 'back']
 
-/** The emoji's name: c1_As, c1_Th, c1_back. */
-export function emojiName(card: Card | 'back'): string {
-  return `c${CARD_ART_VERSION}_${card}`
+const RANK_WORDS: Record<Rank, string> = {
+  A: 'ace',
+  '2': 'two',
+  '3': 'three',
+  '4': 'four',
+  '5': 'five',
+  '6': 'six',
+  '7': 'seven',
+  '8': 'eight',
+  '9': 'nine',
+  T: 'ten',
+  J: 'jack',
+  Q: 'queen',
+  K: 'king',
+}
+
+const SUIT_WORDS: Record<Suit, string> = { s: 'spades', h: 'hearts', d: 'diamonds', c: 'clubs' }
+
+/**
+ * A card in words, for its emoji's name: what Discord shows when the card is
+ * pointed at or held, and what a screen reader reads out. ace_of_spades,
+ * ten_of_hearts, card_face_down.
+ */
+export function cardWords(card: Card | 'back'): string {
+  if (card === 'back') return 'card_face_down'
+  return `${RANK_WORDS[rankOf(card)]}_of_${SUIT_WORDS[suitOf(card)]}`
 }
 
 const SUIT_SIGNS = { s: '♠', h: '♥', d: '♦', c: '♣' } as const

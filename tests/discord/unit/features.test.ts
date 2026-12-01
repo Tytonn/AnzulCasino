@@ -194,8 +194,8 @@ describe('income', () => {
   it('tells the room what the member did, what it paid and when to go again', () => {
     const view = card(incomeView(work, 1004, 'Tyton', 'Slut'))
     expect(textsOf(view)).toEqual([
-      '**Tyton** parked cars for the high rollers. **+4**',
-      `-# 💼 Work again ${relativeTime(work.readyAt)} · Balance 1,004`,
+      '💼 **Tyton** parked cars for the high rollers. **+4**',
+      `-# Work again ${relativeTime(work.readyAt)} · Balance 1,004`,
     ])
     expect(accentOf(view)).toEqual([ACCENT.win])
   })
@@ -216,9 +216,9 @@ describe('income', () => {
         'Slut',
       ),
     )
-    expect(textsOf(big)[0]).toBe('### 💰 Big score')
+    expect(textsOf(big)[0]).toBe('### 🎉 Big score')
     expect(textOf(big)).toContain('**Tyton** hit the vault. **+400**')
-    expect(textOf(big)).toContain('🚨 Crime again')
+    expect(textOf(big)).toContain('-# Crime again')
   })
 
   it('shows a fine in red, and says when it was more than the wallet held', () => {
@@ -237,10 +237,10 @@ describe('income', () => {
 
   it('names the third command as the settings do, and keeps an odd line whole', () => {
     const hustle = { ...work, command: 'hustle' as const, line: 'Shift done.' }
-    expect(textOf(card(incomeView(hustle, 1012, 'Tyton', 'Slut')))).toContain('💋 Slut again')
+    expect(textOf(card(incomeView(hustle, 1012, 'Tyton', 'Slut')))).toContain('-# Slut again')
     const renamed = card(incomeView(hustle, 1012, '**Ty**', 'Hustle'))
-    expect(textOf(renamed)).toContain('💋 Hustle again')
-    expect(textOf(renamed)).toContain('**\\*\\*Ty\\*\\*** · Shift done. **+4**')
+    expect(textOf(renamed)).toContain('-# Hustle again')
+    expect(textOf(renamed)).toContain('💋 **\\*\\*Ty\\*\\*** · Shift done. **+4**')
   })
 
   it('adds up the rank income and the streak bonus on .collect', () => {
@@ -252,7 +252,7 @@ describe('income', () => {
       ),
     )
     expect(textsOf(both)).toEqual([
-      '**Tyton** collected **+35**: Base rank income 20 and the day 3 streak bonus 15.',
+      '💵 **Tyton** collected **+35**: Base rank income 20 and the day 3 streak bonus 15.',
       '-# 🔥 Day 3 streak · tomorrow +20 · Base rank pays 20 a day · Balance 1,035',
     ])
     const incomeOnly = card(
@@ -279,15 +279,15 @@ describe('the leaderboard', () => {
       { me: 'u1', season: null, players: [] },
       { me: 'u1', season, players: [] },
     ]) {
-      expect(textOf(card(leaderboardView(list)))).toBe('Nobody is on the leaderboard yet.')
+      expect(textOf(card(leaderboardView(list)))).toBe('🏆 Nobody is on the leaderboard yet.')
     }
   })
 
   it('shows the top ten by net worth, medals first, and marks the member', () => {
     const view = card(leaderboardView({ me: 'u2', season, players }))
     const lines = textOf(view).split('\n')
-    expect(lines[0]).toBe('### 🏆 December')
-    expect(lines[1]).toBe(`-# The leaderboard · ends ${relativeTime(season.endsAt)}`)
+    expect(lines[0]).toBe('### 🏆 Leaderboard')
+    expect(lines[1]).toBe(`-# December ends ${relativeTime(season.endsAt)}`)
     expect(lines).toContain('🥇 **Player1** · **5,000**')
     expect(lines).toContain('🥈 **Player2** · **4,700** ◂ you')
     expect(lines).toContain('` 4` Player4 · **4,100**')
@@ -298,7 +298,7 @@ describe('the leaderboard', () => {
 
   it('tells a member below the ten where they stand, and says when the season ended', () => {
     const view = card(leaderboardView({ me: 'u12', season: { ...season, over: true }, players }))
-    expect(textOf(view)).toContain('-# The leaderboard · has ended')
+    expect(textOf(view)).toContain('-# December has ended')
     expect(textOf(view)).toContain('-# You are 12th with 1,700 · Net worth: wallet and vault')
   })
 })
@@ -332,7 +332,7 @@ describe('the coin flip', () => {
   it('throws the coin before the casino answers, with the bet as typed', () => {
     const view = flip(null, { bet: 'half' })
     expect(textsOf(view)).toEqual([
-      '### Coin flip · Tyton',
+      '### 🪙 Coin flip · Tyton',
       '## 🪙',
       'Tyton calls **heads** for **half**… the coin is up.',
     ])

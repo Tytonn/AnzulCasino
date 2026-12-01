@@ -31,6 +31,7 @@ import {
   button,
   container,
   divider,
+  ICONS,
   type Payload,
   plainName,
   relativeTime,
@@ -83,7 +84,7 @@ export function shopView(input: {
   const tier = economy?.income.tier ?? 'base'
   parts.push(
     text(
-      `### 🛒 Shop · ${plainName(input.name)}\n-# Only you see this · Wallet ${formatChips(facts.balance)} · ${tierName(tier)} rank${input.note ? `\n${input.note}` : ''}`,
+      `### ${ICONS.shop} Shop · ${plainName(input.name)}\n-# Only you see this · Wallet ${formatChips(facts.balance)} · ${tierName(tier)} rank${input.note ? `\n${input.note}` : ''}`,
     ),
   )
   parts.push(divider)
@@ -108,14 +109,14 @@ export function shopView(input: {
   } else if (wallet < BigInt(shield)) shieldWhy = 'Not enough in your wallet'
   parts.push(
     text(
-      `🛡️ **Shield charge** · ${formatChips(shield)}\n-# Blocks the next steal on you. You hold ${charges} of ${settings.shieldMaxCharges}${shieldWhy ? ` · ${shieldWhy}` : ` · ${week} of ${settings.shieldWeeklyLimit} bought this week`}`,
+      `${ICONS.shield} **Shield charge** · ${formatChips(shield)}\n-# Blocks the next steal on you. You hold ${charges} of ${settings.shieldMaxCharges}${shieldWhy ? ` · ${shieldWhy}` : ` · ${week} of ${settings.shieldWeeklyLimit} bought this week`}`,
     ),
   )
   buttons.push(
     button({
       id: shopId('shield', input.ownerId),
       label: `Shield · ${formatChips(shield)}`,
-      emoji: '🛡️',
+      emoji: ICONS.shield,
       disabled: shieldWhy !== null,
     }),
   )
@@ -133,14 +134,14 @@ export function shopView(input: {
   else if (wallet < BigInt(extra)) extraWhy = 'Not enough in your wallet'
   parts.push(
     text(
-      `🎯 **Extra steal attempt** · ${formatChips(extra)}\n-# One more steal today: ${heist.me.attemptsUsed} of ${heist.me.attemptsAllowed} used${extraWhy ? ` · ${extraWhy}` : ''}`,
+      `${ICONS.extraAttempt} **Extra steal attempt** · ${formatChips(extra)}\n-# One more steal today: ${heist.me.attemptsUsed} of ${heist.me.attemptsAllowed} used${extraWhy ? ` · ${extraWhy}` : ''}`,
     ),
   )
   buttons.push(
     button({
       id: shopId('extra', input.ownerId),
       label: `Attempt · ${formatChips(extra)}`,
-      emoji: '🎯',
+      emoji: ICONS.extraAttempt,
       disabled: extraWhy !== null,
     }),
   )
@@ -157,20 +158,24 @@ export function shopView(input: {
     else if (facts.balance < next.price) rankWhy = 'Not enough in your wallet'
     parts.push(
       text(
-        `⭐ **${tierName(next.tier)} rank** · ${formatChips(next.price)}\n-# Income ${formatChips(next.perDay)} a day, up from ${formatChips(economy.income.perDay)}${rankWhy ? ` · ${rankWhy}` : ''}`,
+        `${ICONS.rank} **${tierName(next.tier)} rank** · ${formatChips(next.price)}\n-# Income ${formatChips(next.perDay)} a day, up from ${formatChips(economy.income.perDay)}${rankWhy ? ` · ${rankWhy}` : ''}`,
       ),
     )
     buttons.push(
       button({
         id: shopId('rank', input.ownerId, next.tier),
         label: `${tierName(next.tier)} · ${formatChips(next.price)}`,
-        emoji: '⭐',
+        emoji: ICONS.rank,
         style: ButtonStyle.Primary,
         disabled: rankWhy !== null,
       }),
     )
   } else if (economy) {
-    parts.push(text(`👑 **${tierName(tier)} rank**\n-# The top rank: there is nothing higher.`))
+    parts.push(
+      text(
+        `${ICONS.topRank} **${tierName(tier)} rank**\n-# The top rank: there is nothing higher.`,
+      ),
+    )
   }
 
   parts.push(row(buttons))
@@ -181,13 +186,13 @@ export function shopView(input: {
 export function shopDoorView(name: string, ownerId: string): Payload {
   return container(ACCENT.play, [
     text(
-      `🛒 **${plainName(name)}**, your shop is open: shields, an extra steal attempt and the next rank.\n-# Only you see what is inside.`,
+      `${ICONS.shop} **${plainName(name)}**, your shop is open: shields, an extra steal attempt and the next rank.\n-# Only you see what is inside.`,
     ),
     row([
       button({
         id: shopId('open', ownerId),
         label: 'Open my shop',
-        emoji: '🛒',
+        emoji: ICONS.shop,
         style: ButtonStyle.Primary,
       }),
     ]),
@@ -294,14 +299,14 @@ export function shop(kit: Kit): Feature {
                 key,
                 sink: trace,
               })
-              note = `🛡️ Bought a shield charge for **${formatChips(done.price)}**. You hold ${done.charges}.`
+              note = `${ICONS.shield} Bought a shield charge for **${formatChips(done.price)}**. You hold ${done.charges}.`
             } else if (action.item === 'extra') {
               const done = await casino.call<ExtraAttemptResponse>(
                 'POST',
                 '/api/heist/extra-attempt',
                 { member, body: {}, key, sink: trace },
               )
-              note = `🎯 Bought an extra steal attempt for **${formatChips(done.price)}**: ${done.attemptsAllowed} today.`
+              note = `${ICONS.extraAttempt} Bought an extra steal attempt for **${formatChips(done.price)}**: ${done.attemptsAllowed} today.`
             } else {
               const done = await casino.call<TierResponse>('POST', '/api/economy/tier', {
                 member,
@@ -309,7 +314,7 @@ export function shop(kit: Kit): Feature {
                 key,
                 sink: trace,
               })
-              note = `⭐ Ranked up to **${tierName(done.bought.tier)}** for **${formatChips(done.bought.price)}**: ${formatChips(done.bought.income)} a day.`
+              note = `${ICONS.rank} Ranked up to **${tierName(done.bought.tier)}** for **${formatChips(done.bought.price)}**: ${formatChips(done.bought.income)} a day.`
             }
             const shown = await click.show(view(member, await facts(member, trace), note))
             timings.add(trace.sample(shown))

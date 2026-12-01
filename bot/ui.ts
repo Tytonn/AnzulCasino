@@ -35,6 +35,40 @@ export const ACCENT = {
   info: 0x4f8dff,
 } as const
 
+/**
+ * Each part of the casino's mark, the same on its card, in its hints and in
+ * .help, after the site's icons where it has one (src/features/economy/
+ * icons.tsx): a briefcase for work, lips for the hustle, a bag of chips for
+ * a drop. A result card leads with its mark ("💼 Tyton parked cars…"), and
+ * a card with a heading puts it there ("### 🛒 Shop · Tyton"). The games'
+ * marks are the bot's own pictures (Emojis.mark).
+ */
+export const ICONS = {
+  casino: '🎰',
+  welcome: '👋',
+  howToPlay: '📖',
+  work: '💼',
+  hustle: '💋',
+  crime: '🚨',
+  collect: '💵',
+  streak: '🔥',
+  bigWin: '🎉',
+  bigLoss: '💸',
+  deposit: '🔒',
+  withdraw: '🔓',
+  rob: '🦹',
+  caught: '🚓',
+  shield: '🛡️',
+  extraAttempt: '🎯',
+  rank: '⭐',
+  topRank: '👑',
+  shop: '🛒',
+  balance: '👛',
+  leaderboard: '🏆',
+  drop: '💰',
+  news: '📣',
+} as const
+
 /** Each rank's color on the site (src/theme/midnight.css, --tier-*). */
 export const TIER_COLORS: Record<Tier, number> = {
   base: 0xe9ecf3,

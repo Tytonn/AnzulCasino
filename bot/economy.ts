@@ -19,6 +19,7 @@ import type { CommandCall, Feature, Kit } from './kit.ts'
 import {
   ACCENT,
   container,
+  ICONS,
   type Payload,
   plainName,
   relativeTime,
@@ -29,14 +30,16 @@ import {
 
 /** Each income command's mark, after the site's icons: a briefcase, lips, handcuffs. */
 export const INCOME_ICONS: Record<IncomeCommand, string> = {
-  work: '💼',
-  hustle: '💋',
-  crime: '🚨',
+  work: ICONS.work,
+  hustle: ICONS.hustle,
+  crime: ICONS.crime,
 }
 
 /**
- * An income result as the room reads it: "**Tyton** parked cars for the high
- * rollers. **+4**", then when it is ready again and the balance.
+ * An income result as the room reads it, led by its command's mark: "💼
+ * **Tyton** parked cars for the high rollers. **+4**", then when it is ready
+ * again and the balance. A big score the site posts for everyone gets a
+ * heading too.
  */
 export function incomeView(
   result: IncomeResult,
@@ -53,10 +56,10 @@ export function incomeView(
   const fined = result.outcome === 'fined'
   const amount = fined ? -result.amount : result.amount
   const parts = []
-  if (result.posted) parts.push(text('### 💰 Big score'))
-  parts.push(text(`${line} **${signed(amount)}**`))
+  if (result.posted) parts.push(text(`### ${ICONS.bigWin} Big score`))
+  parts.push(text(`${INCOME_ICONS[result.command]} ${line} **${signed(amount)}**`))
   const label = commandName(result.command, hustleName)
-  const notes = [`${INCOME_ICONS[result.command]} ${label} again ${relativeTime(result.readyAt)}`]
+  const notes = [`${label} again ${relativeTime(result.readyAt)}`]
   if (fined && result.drawn > result.amount) {
     notes.push(`the fine was ${formatChips(result.drawn)}, more than the wallet held`)
   }
@@ -75,13 +78,13 @@ export function collectView(answer: CollectResponse, name: string): Payload {
   const what = parts.length > 0 ? `: ${parts.join(' and ')}` : ''
   const notes = [
     bonus > 0
-      ? `🔥 Day ${streak} streak · tomorrow ${signed(state.streak.nextBonus)}`
-      : '🔥 Streak bonus collected today',
+      ? `${ICONS.streak} Day ${streak} streak · tomorrow ${signed(state.streak.nextBonus)}`
+      : `${ICONS.streak} Streak bonus collected today`,
     `${tierName(state.income.tier)} rank pays ${formatChips(state.income.perDay)} a day`,
     `Balance ${formatChips(answer.wallet.balance)}`,
   ]
   return container(ACCENT.win, [
-    text(`**${plainName(name)}** collected **${signed(income + bonus)}**${what}.`),
+    text(`${ICONS.collect} **${plainName(name)}** collected **${signed(income + bonus)}**${what}.`),
     text(`-# ${notes.join(' · ')}`),
   ])
 }

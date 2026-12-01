@@ -13,6 +13,7 @@ import {
   ACCENT,
   container,
   divider,
+  ICONS,
   ordinal,
   type Payload,
   plainName,
@@ -28,7 +29,7 @@ export function balanceView(view: DiscordBalance): Payload {
     ? `${plainName(view.season.name)} has ended`
     : `${plainName(view.season.name)} ends ${relativeTime(view.season.endsAt)}`
   return container(isTier(view.tier) ? TIER_COLORS[view.tier] : ACCENT.win, [
-    text(`**${plainName(view.displayName)}** has **${chipCount(view.balance)}**`),
+    text(`${ICONS.balance} **${plainName(view.displayName)}** has **${chipCount(view.balance)}**`),
     text(
       `-# Vault ${formatChips(view.vault)} · ${tierName(view.tier)} rank · ${ordinal(view.place)} of ${view.players} · ${season}`,
     ),
@@ -59,9 +60,11 @@ export const BOARD_SIZE = 10
 export function leaderboardView(list: DiscordPlayers): Payload {
   const { season, players } = list
   if (!season || players.length === 0) {
-    return container(ACCENT.even, [text('Nobody is on the leaderboard yet.')])
+    return container(ACCENT.even, [text(`${ICONS.leaderboard} Nobody is on the leaderboard yet.`)])
   }
-  const when = season.over ? 'has ended' : `ends ${relativeTime(season.endsAt)}`
+  const when = season.over
+    ? `${plainName(season.name)} has ended`
+    : `${plainName(season.name)} ends ${relativeTime(season.endsAt)}`
   const lines = players.slice(0, BOARD_SIZE).map((p) => {
     const place = MEDALS[p.place - 1] ?? `\`${String(p.place).padStart(2, ' ')}\``
     const you = p.userId === list.me ? ' ◂ you' : ''
@@ -74,7 +77,7 @@ export function leaderboardView(list: DiscordPlayers): Payload {
     notes.unshift(`You are ${ordinal(me.place)} with ${formatChips(me.netWorth)}`)
   }
   return container(ACCENT.win, [
-    text(`### 🏆 ${plainName(season.name)}\n-# The leaderboard · ${when}`),
+    text(`### ${ICONS.leaderboard} Leaderboard\n-# ${when}`),
     divider,
     text(lines.join('\n')),
     text(`-# ${notes.join(' · ')}`),

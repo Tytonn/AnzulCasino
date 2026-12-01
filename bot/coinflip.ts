@@ -76,7 +76,7 @@ export function parseFlipId(parts: readonly string[]): {
 
 export function flipView(input: FlipInput): Payload {
   const name = plainName(input.name)
-  const head = `### Coin flip · ${name}`
+  const head = `### ${input.emojis.mark('coin')} Coin flip · ${name}`
   const { landed } = input
   if (!landed) {
     return container(ACCENT.play, [

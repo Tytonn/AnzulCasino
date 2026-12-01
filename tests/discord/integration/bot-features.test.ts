@@ -136,15 +136,15 @@ describe('income', () => {
   it('posts work, the third command and crime for everyone, with when each is ready again', async () => {
     const work = await say(BOB, '.work')
     expect(work.text).toMatch(
-      /^\*\*Bob\*\* .+ \*\*\+\d+\*\*\n-# 💼 Work again <t:\d+:R> · Balance [\d,]+$/,
+      /^💼 \*\*Bob\*\* .+ \*\*\+\d+\*\*\n-# Work again <t:\d+:R> · Balance [\d,]+$/,
     )
 
     const hustle = await say(BOB, '.slut')
     expect(hustle.replyTo).not.toBeNull()
-    expect(hustle.text).toMatch(/\*\*(\+|−)[\d,]+\*\*\n-# 💋 Slut again <t:\d+:R>/)
+    expect(hustle.text).toMatch(/^💋 .+\*\*(\+|−)[\d,]+\*\*\n-# Slut again <t:\d+:R>/)
 
     const crime = await say(BOB, '.crime')
-    expect(crime.text).toMatch(/\*\*(\+|−)[\d,]+\*\*\n-# 🚨 Crime again <t:\d+:R>/)
+    expect(crime.text).toMatch(/🚨 .+\*\*(\+|−)[\d,]+\*\*\n-# Crime again <t:\d+:R>/)
 
     const again = await say(BOB, '.crime')
     expect(again.text).toMatch(/^🚨 Crime is ready again <t:\d+:R>\.$/)
@@ -156,7 +156,7 @@ describe('income', () => {
   it('collects the streak bonus once a day, and says when there is nothing to collect', async () => {
     const collected = await say(CAROL, '.collect')
     expect(collected.text).toMatch(
-      /^\*\*Carol\*\* collected \*\*\+[\d,]+\*\*: .*the day 1 streak bonus [\d,]+\.\n-# 🔥 Day 1 streak · tomorrow \+[\d,]+ · Base rank pays [\d,]+ a day · Balance [\d,]+$/,
+      /^💵 \*\*Carol\*\* collected \*\*\+[\d,]+\*\*: .*the day 1 streak bonus [\d,]+\.\n-# 🔥 Day 1 streak · tomorrow \+[\d,]+ · Base rank pays [\d,]+ a day · Balance [\d,]+$/,
     )
     const nothing = await say(CAROL, '.collect')
     expect(nothing.text).toMatch(/^Nothing to collect yet\./)
@@ -268,8 +268,11 @@ describe('the shop', () => {
     expect(shop.text).toMatch(/🛡️ Bought a shield charge for \*\*[\d,]+\*\*\. You hold 1\./)
     expect(shop.text).toContain('You hold 1 of 2')
     expect((await walletOf(TYTON)).balance).toBeLessThan(before)
-    // Nobody else saw any of it.
-    expect(channel.visible).toEqual([door])
+    // Nobody else saw any of it: in public, only the door, and the welcome Tyton's first call brought.
+    expect(channel.visible.map((post) => post.text.split('\n')[0])).toEqual([
+      door.text.split('\n')[0],
+      '### 👋 Welcome to Anzul Casino, Tyton',
+    ])
   })
 })
 
@@ -347,13 +350,15 @@ describe('standings', () => {
     await say(TYTON, '.bal')
     await say(ALICE, '.bal')
     const board = await say(TYTON, '.lb')
-    expect(board.text).toMatch(/^### 🏆 Test season\n-# The leaderboard · ends <t:\d+:R>\n🥇 \*\*/)
+    expect(board.text).toMatch(/^### 🏆 Leaderboard\n-# Test season ends <t:\d+:R>\n🥇 \*\*/)
     expect(board.text).toContain(' ◂ you')
     expect(board.text).toMatch(/-# Net worth: wallet and vault · \d+ players$/)
 
     const alice = await say(TYTON, `.bal <@${ALICE.id}>`)
-    expect(alice.text).toMatch(/^\*\*Alice\*\* has \*\*[\d,]+ chips\*\*\n-# Vault \d+ · Base rank/)
-    expect((await say(TYTON, '.bal ali')).text).toMatch(/^\*\*Alice\*\* has/)
+    expect(alice.text).toMatch(
+      /^👛 \*\*Alice\*\* has \*\*[\d,]+ chips\*\*\n-# Vault \d+ · Base rank/,
+    )
+    expect((await say(TYTON, '.bal ali')).text).toMatch(/^👛 \*\*Alice\*\* has/)
     expect((await say(TYTON, '.bal zed')).text).toBe('Nobody called zed is playing this season.')
   })
 })
@@ -369,7 +374,7 @@ describe('the coin flip', () => {
       'Tyton calls **heads** for **50**… the coin is up.',
     )
     expect(coin.text).toMatch(
-      /^### Coin flip · Tyton\n## (👑 Heads|⭐ Tails)\nTyton called \*\*heads\*\* and (wins \*\*48\*\*|loses \*\*50\*\*)\.\n-# Balance [\d,]+$/,
+      /^### 🪙 Coin flip · Tyton\n## (👑 Heads|⭐ Tails)\nTyton called \*\*heads\*\* and (wins \*\*48\*\*|loses \*\*50\*\*)\.\n-# Balance [\d,]+$/,
     )
     expect(coin.buttons.map((b) => b.label)).toEqual(['Heads · 50', 'Tails · 50'])
 
@@ -733,14 +738,14 @@ describe('the casino’s own words', () => {
       expect(fresh.settings().hustleName).toBe('Hustle')
 
       const dealt = await say(TYTON, '.jack 25', fresh)
-      expect(dealt.text).toMatch(/^### Blackjack · Tyton/)
+      expect(dealt.text).toMatch(/^### 🃏 Blackjack · Tyton/)
       const old = channel.posts.length
       await fresh.onMessage(channel.type(TYTON, '.bj 25'))
       expect(channel.posts.length).toBe(old)
 
       const help = await say(TYTON, '.help', fresh)
       expect(help.text).toContain('`.jack 100` Blackjack')
-      expect(help.text).toContain('`.slut` Hustle: more chips, or a fine.')
+      expect(help.text).toContain('`.slut` Hustle: more chips, or a fine')
     } finally {
       await testDb.query(`delete from config where id = any($1)`, [rows.map((r) => r.id)])
     }

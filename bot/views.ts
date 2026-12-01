@@ -23,6 +23,7 @@ import {
   totalLabel,
 } from '../shared/games/blackjack.ts'
 import type { RoundView } from '../shared/rounds.ts'
+import { markAsText } from './emojis.ts'
 import { ACCENT, container, divider, type Payload, plainName, row, text } from './ui.ts'
 
 /** How a card is drawn: its emoji, or text when the emoji is missing. */
@@ -142,8 +143,12 @@ export interface TableInput {
   /** The player's Discord id, so only they can press the buttons. */
   ownerId: string
   cards: CardText
+  /** Blackjack's mark for the heading: the bot's picture of two cards, or 🃏. */
+  mark?: string
   /** The smallest bet, for whether Deal again can be pressed. */
   minBet: number
+  /** The work command as typed, for a balance too low to deal again: ".work". */
+  work?: string
   /** Which picture of the hand to draw; the whole round when left out. */
   frame?: Frame
   /** A line above the table, such as why it was posted again. */
@@ -191,7 +196,8 @@ export function tableView(input: TableInput): Payload {
   const settledNow = frame.final && round.status !== 'open'
   const parts: APIComponentInContainer[] = []
 
-  parts.push(text(`### Blackjack · ${name}${input.note ? `\n-# ${input.note}` : ''}`))
+  const mark = input.mark ?? markAsText('cards')
+  parts.push(text(`### ${mark} Blackjack · ${name}${input.note ? `\n-# ${input.note}` : ''}`))
 
   const shown = detail.dealer.slice(0, Math.max(1, frame.dealerShown))
   const dealerCards: (Card | 'back')[] = shown.length < 2 ? [...shown, 'back'] : shown
@@ -224,7 +230,7 @@ export function tableView(input: TableInput): Payload {
     lines.push(
       room
         ? `-# Balance ${formatChips(input.balance)}`
-        : `-# Balance ${formatChips(input.balance)} · not enough for another ${formatChips(detail.bet)}. .work earns more.`,
+        : `-# Balance ${formatChips(input.balance)} · not enough for another ${formatChips(detail.bet)}. ${input.work ?? '.work'} earns more.`,
     )
     parts.push(text(lines.join('\n')))
     parts.push(

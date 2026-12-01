@@ -13,6 +13,8 @@
  * - A typed command the casino is slow to answer (a database waking up)
  *   shows the bot typing until its reply is in.
  * - Each command and click is timed into the casino's log (bot/timing.ts).
+ * - A member the casino takes in for the first time, on any command or
+ *   click, gets a welcome in the channel (bot/help.ts), once.
  * - After a command or click the casino answered, news that rides on the
  *   awake database may follow (bot/news.ts).
  */
@@ -26,7 +28,11 @@ import type {
 import { MessageFlags } from 'discord.js'
 
 import { CONFIG } from '../shared/config.ts'
-import { COLD_AFTER_SECONDS, type DiscordHello } from '../shared/features/discord.ts'
+import {
+  COLD_AFTER_SECONDS,
+  type DiscordHello,
+  type DiscordJoined,
+} from '../shared/features/discord.ts'
 import { blackjack } from './blackjack.ts'
 import {
   type CommandName,
@@ -40,7 +46,7 @@ import {
 import { coinflip } from './coinflip.ts'
 import { economy } from './economy.ts'
 import { heist } from './heist.ts'
-import { help } from './help.ts'
+import { help, welcomeView } from './help.ts'
 import {
   type ButtonHandler,
   clickerOf,
@@ -121,6 +127,22 @@ export function createHandlers(deps: Deps) {
     }
   }
 
+  /**
+   * A trace that welcomes the member if the casino takes them in on its way:
+   * the first time it hears of them, it makes their player, and the welcome
+   * goes up in the channel before their command's answer. Posting it never
+   * holds the command up.
+   */
+  function welcoming(trace: Trace, channel: PostChannel | null, member: Member): Trace {
+    trace.joined = (joined: DiscordJoined) => {
+      if (!joined.created || !channel) return
+      channel.send(welcomeView(member.displayName, joined, settings)).catch((error: unknown) => {
+        console.error('[discord] could not post a welcome', error)
+      })
+    }
+    return trace
+  }
+
   async function onMessage(message: Message): Promise<void> {
     if (message.channelId !== config.channelId) return
     for (const feature of features) feature.seen?.(message)
@@ -158,7 +180,7 @@ export function createHandlers(deps: Deps) {
         member,
         args: parsed.args,
         called: `${prefix}${parsed.word}`,
-        trace: new Trace('command', parsed.command, message.id),
+        trace: welcoming(new Trace('command', parsed.command, message.id), message.channel, member),
       })
     } finally {
       kit.stopTyping(message.id)
@@ -210,7 +232,8 @@ export function createHandlers(deps: Deps) {
         interaction,
         clicker,
         parts,
-        trace: (name) => new Trace('button', name, interaction.id),
+        trace: (name) =>
+          welcoming(new Trace('button', name, interaction.id), channelOf(interaction), clicker),
       })
       if (casino.calls > callsBefore) answered(channelOf(interaction), clicker)
       return
@@ -246,7 +269,8 @@ export function createHandlers(deps: Deps) {
         interaction,
         clicker,
         parts,
-        trace: (name) => new Trace('button', name, interaction.id),
+        trace: (name) =>
+          welcoming(new Trace('button', name, interaction.id), channelOf(interaction), clicker),
       })
     } finally {
       if (pressed !== null) pressing.delete(pressed)

@@ -28,6 +28,7 @@ import {
   ACCENT,
   button,
   container,
+  ICONS,
   type Payload,
   plainName,
   relativeTime,
@@ -46,13 +47,13 @@ const TONE_ACCENT = { win: ACCENT.win, loss: ACCENT.loss, info: ACCENT.info } as
 function markOf(item: DiscordNewsItem): string {
   switch (item.kind) {
     case 'steal':
-      return item.tone === 'win' ? '🦹' : item.tone === 'loss' ? '🚓' : '🛡️'
+      return item.tone === 'win' ? ICONS.rob : item.tone === 'loss' ? ICONS.caught : ICONS.shield
     case 'round':
-      return item.tone === 'loss' ? '💸' : '🎉'
+      return item.tone === 'loss' ? ICONS.bigLoss : ICONS.bigWin
     case 'income':
-      return '🚨'
+      return ICONS.crime
     default:
-      return '📣'
+      return ICONS.news
   }
 }
 
@@ -124,7 +125,7 @@ function grabbers(card: DropCard): string | null {
   if (more > 0) named.push(more === 1 ? 'one more' : `${more} more`)
   const list =
     named.length <= 1 ? named.join('') : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
-  return `💰 ${list} grabbed ${card.taken === 1 ? 'a share' : 'shares'}.`
+  return `${ICONS.drop} ${list} grabbed ${card.taken === 1 ? 'a share' : 'shares'}.`
 }
 
 const CLOSED_NOTE: Record<DropClosed, string> = {
@@ -141,7 +142,7 @@ export function dropView(card: DropCard): Payload {
     card.winners === 1
       ? `**${formatChips(card.pot)}** for the first to grab it.`
       : `**${formatChips(card.pot)}** for the first ${card.winners} to grab it: **${each}** each.`
-  const parts = [text(`### 💰 Chat drop!\n${offer}`)]
+  const parts = [text(`### ${ICONS.drop} Chat drop!\n${offer}`)]
   const who = grabbers(card)
   if (who) parts.push(text(who))
   if (open) {
@@ -156,7 +157,7 @@ export function dropView(card: DropCard): Payload {
         button({
           id: dropId(card.id),
           label: `Grab ${each}`,
-          emoji: '💰',
+          emoji: ICONS.drop,
           style: ButtonStyle.Success,
         }),
       ]),

@@ -1,15 +1,18 @@
 /**
  * The bot's own emojis (application emojis): the cards, the coin, the
- * roulette numbers and the wheel, drawn from the site's art by
+ * roulette numbers and the games' marks, drawn from the site's art by
  * scripts/discord/ into bot/assets/, and two that move: the coin turning
  * over in the air and the ball running round the wheel. On start the bot
  * uploads whichever are missing, once per Discord application; an app may
  * own 2,000. Until one is there, it shows as text: `A♠`, 👑, 🔴 17, 🎡. A
  * moving one shows as its still picture until then.
  *
- * Each set has a letter and an art version in its emojis' names (c1_As,
- * k1_heads, r1_17, w1_wheel, m1_flip). Raise a set's version when its art
- * changes: the bot then uploads the new pictures and deletes the old.
+ * Each emoji's name says what it shows, in words (ace_of_spades,
+ * coin_heads, red_17, roulette_wheel), because Discord shows the name when
+ * an emoji is pointed at or held, and a screen reader reads it out. From a
+ * set's second art version on, the version follows (ace_of_spades_v2).
+ * Raise a set's version when its art changes: the bot then uploads the new
+ * pictures and deletes the old.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -19,7 +22,7 @@ import type { ClientApplication } from 'discord.js'
 import type { Card } from '../shared/games/blackjack.ts'
 import type { Side } from '../shared/games/coinflip.ts'
 import { pocketColor, POCKETS } from '../shared/games/roulette.ts'
-import { ALL_CARDS, CARD_ART_VERSION, CARDS_DIR, cardAsText } from './cards.ts'
+import { ALL_CARDS, CARD_ART_VERSION, CARDS_DIR, cardAsText, cardWords } from './cards.ts'
 
 /** A coin as the bot draws it: a face, or seen edge on while it spins. */
 export type CoinFace = Side | 'edge'
@@ -27,8 +30,12 @@ export type CoinFace = Side | 'edge'
 /** The two that move: the coin turning over in the air, and the ball running round the wheel. */
 export type Motion = 'flip' | 'roll'
 
-/** A game's mark in its card's heading: roulette's wheel. */
-export type Mark = 'wheel'
+/** A game's mark, in its card's heading and in .help: blackjack's two cards, roulette's wheel, the coin. */
+export type Mark = 'cards' | 'wheel' | 'coin'
+
+/** The marks with pictures of their own. The coin's mark is the coin's heads. */
+export const MARK_PICTURES = ['cards', 'wheel'] as const satisfies readonly Mark[]
+export type MarkPicture = (typeof MARK_PICTURES)[number]
 
 export interface Emojis {
   card(card: Card | 'back'): string
@@ -45,10 +52,11 @@ const ASSETS = join(import.meta.dirname, 'assets')
 
 /** A set of pictures that upload together. */
 interface ArtSet<K extends string> {
-  letter: string
   version: number
   dir: string
   keys: readonly K[]
+  /** What a picture shows, in words, for its emoji's name: ace_of_spades. */
+  words(key: K): string
   /** Looping GIFs rather than PNGs. */
   animated?: boolean
 }
@@ -60,34 +68,63 @@ export const MOTION_ART_VERSION = 1
 
 export const COIN_FACES: readonly CoinFace[] = ['heads', 'tails', 'edge']
 export const ALL_POCKETS: readonly string[] = Array.from({ length: POCKETS }, (_, n) => String(n))
-export const MARKS: readonly Mark[] = ['wheel']
 export const MOTIONS: readonly Motion[] = ['flip', 'roll']
 
+const MARK_WORDS: Record<MarkPicture, string> = {
+  cards: 'blackjack_cards',
+  wheel: 'roulette_wheel',
+}
+const MOTION_WORDS: Record<Motion, string> = { flip: 'coin_flipping', roll: 'ball_rolling' }
+
 export const ART = {
-  cards: { letter: 'c', version: CARD_ART_VERSION, dir: CARDS_DIR, keys: ALL_CARDS },
-  coins: { letter: 'k', version: COIN_ART_VERSION, dir: join(ASSETS, 'coins'), keys: COIN_FACES },
+  cards: { version: CARD_ART_VERSION, dir: CARDS_DIR, keys: ALL_CARDS, words: cardWords },
+  coins: {
+    version: COIN_ART_VERSION,
+    dir: join(ASSETS, 'coins'),
+    keys: COIN_FACES,
+    words: (face: CoinFace) => `coin_${face}`,
+  },
   pockets: {
-    letter: 'r',
     version: POCKET_ART_VERSION,
     dir: join(ASSETS, 'pockets'),
     keys: ALL_POCKETS,
+    words: (n: string) => `${pocketColor(Number(n))}_${n}`,
   },
-  marks: { letter: 'w', version: MARK_ART_VERSION, dir: join(ASSETS, 'marks'), keys: MARKS },
+  marks: {
+    version: MARK_ART_VERSION,
+    dir: join(ASSETS, 'marks'),
+    keys: MARK_PICTURES,
+    words: (mark: MarkPicture) => MARK_WORDS[mark],
+  },
   motion: {
-    letter: 'm',
     version: MOTION_ART_VERSION,
     dir: join(ASSETS, 'motion'),
     keys: MOTIONS,
+    words: (motion: Motion) => MOTION_WORDS[motion],
     animated: true,
   },
 } as const satisfies Record<string, ArtSet<string>>
 
 type Sets = typeof ART
 
-/** An emoji's name: c1_As, k1_heads, r1_17. Discord takes 2 to 32 letters, digits and underscores. */
+/**
+ * An emoji's name: ace_of_spades, coin_heads, red_17, and from a set's
+ * second version on, ace_of_spades_v2. Discord takes 2 to 32 letters,
+ * digits and underscores.
+ */
 export function artName(set: ArtSet<string>, key: string): string {
-  return `${set.letter}${set.version}_${key}`
+  const words = set.words(key)
+  return set.version > 1 ? `${words}_v${set.version}` : words
 }
+
+/** An emoji's name read back: its words, and its art version. */
+function readName(name: string): { words: string; version: number } {
+  const match = /^(.+?)(?:_v(\d+))?$/.exec(name)
+  return { words: match?.[1] ?? name, version: Number(match?.[2] ?? 1) }
+}
+
+/** Names from before the bot named its pictures in words: c1_As, k1_heads, r1_17. */
+const LETTERED = /^[ckrmw]\d+_/
 
 /** A picture's file in its set's folder. */
 export function artFile(set: ArtSet<string>, key: string): string {
@@ -107,8 +144,11 @@ export function pocketAsText(n: number): string {
   return `${POCKET_DOTS[pocketColor(n)]} ${n}`
 }
 
-/** The wheel as text: a fairground wheel is the nearest emoji. */
-const MARK_TEXT: Record<Mark, string> = { wheel: '🎡' }
+/**
+ * The games' marks as text: a playing card, a fairground wheel (the nearest
+ * emoji to a roulette wheel), a coin.
+ */
+const MARK_TEXT: Record<Mark, string> = { cards: '🃏', wheel: '🎡', coin: '🪙' }
 
 /** A game's mark as text. */
 export function markAsText(mark: Mark): string {
@@ -161,7 +201,9 @@ export class BotEmojis implements Emojis {
     this.drawn(this.sets.motion, motion) ??
     (motion === 'flip' ? this.coin('edge') : this.mark('wheel'))
 
-  readonly mark = (mark: Mark): string => this.drawn(this.sets.marks, mark) ?? markAsText(mark)
+  readonly mark = (mark: Mark): string =>
+    (mark === 'coin' ? this.drawn(this.sets.coins, 'heads') : this.drawn(this.sets.marks, mark)) ??
+    markAsText(mark)
 
   /** How many of the bot's emojis are ready. */
   get ready(): number {
@@ -175,12 +217,15 @@ export class BotEmojis implements Emojis {
    */
   async sync(application: ClientApplication): Promise<void> {
     const sets = Object.values(this.sets) as ArtSet<string>[]
+    /** Which set each picture's words belong to, so an older version is known. */
+    const setOf = new Map<string, ArtSet<string>>()
+    for (const set of sets) for (const key of set.keys) setOf.set(set.words(key), set)
     const owned = await application.emojis.fetch()
     for (const emoji of owned.values()) {
       if (!emoji.name) continue
-      const match = /^([a-z])(\d+)_/.exec(emoji.name)
-      const set = match && sets.find((s) => s.letter === match[1])
-      if (set && Number(match[2]) !== set.version) {
+      const { words, version } = readName(emoji.name)
+      const set = setOf.get(words)
+      if (LETTERED.test(emoji.name) || (set && version !== set.version)) {
         await emoji.delete().catch((error: unknown) => {
           console.error(`[emojis] could not delete the old emoji ${emoji.name}`, error)
         })

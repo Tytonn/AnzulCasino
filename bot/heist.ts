@@ -31,6 +31,7 @@ import {
   button,
   container,
   divider,
+  ICONS,
   type Payload,
   plainName,
   relativeTime,
@@ -46,8 +47,8 @@ export function vaultView(answer: VaultResponse, name: string): Payload {
   const amount = `**${formatChips(answer.amount)}**`
   const line =
     answer.direction === 'deposit'
-      ? `🔒 ${who} locked ${amount} in the vault, safe from steals.`
-      : `🔓 ${who} took ${amount} out of the vault, ready to bet.`
+      ? `${ICONS.deposit} ${who} locked ${amount} in the vault, safe from steals.`
+      : `${ICONS.withdraw} ${who} took ${amount} out of the vault, ready to bet.`
   return container(ACCENT.info, [
     text(line),
     text(
@@ -71,19 +72,19 @@ export function stealView(answer: StealResponse, thief: string, target: string):
   switch (steal.outcome) {
     case 'success':
       return container(ACCENT.win, [
-        text(`🦹 ${t} robbed ${v} of **${formatChips(steal.amount)}**!`),
+        text(`${ICONS.rob} ${t} robbed ${v} of **${formatChips(steal.amount)}**!`),
         notes(again, wallet),
       ])
     case 'failed':
       return container(ACCENT.loss, [
         text(
-          `🚓 ${t} tried to rob ${v} and got caught: a **${formatChips(steal.fine)}** fine, paid to ${plainName(target)}.`,
+          `${ICONS.caught} ${t} tried to rob ${v} and got caught: a **${formatChips(steal.fine)}** fine, paid to ${plainName(target)}.`,
         ),
         notes(wallet),
       ])
     case 'blocked':
       return container(ACCENT.info, [
-        text(`🛡️ ${v}’s shield stopped ${t}. Nothing was taken.`),
+        text(`${ICONS.shield} ${v}’s shield stopped ${t}. Nothing was taken.`),
         notes(again ?? 'The shield charge is spent'),
       ])
   }
@@ -187,7 +188,7 @@ export function targetsView(input: {
 }): Payload {
   const { state, players, settings } = input
   const left = Math.max(0, state.me.attemptsAllowed - state.me.attemptsUsed)
-  const head = `### 🦹 Who to rob · ${plainName(input.name)}`
+  const head = `### ${ICONS.rob} Who to rob · ${plainName(input.name)}`
   if (state.phase !== 'open') {
     return container(ACCENT.even, [
       text(head),
@@ -244,7 +245,7 @@ export function targetsView(input: {
           button({
             id: robId(player.userId, input.ownerId),
             label: `Rob ${player.displayName}`,
-            emoji: '🦹',
+            emoji: ICONS.rob,
             style: ButtonStyle.Danger,
           }),
         ),

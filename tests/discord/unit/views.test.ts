@@ -308,7 +308,7 @@ describe('the table', () => {
     const view = table(r)
     expect(view.components[0]?.accent_color).toBe(ACCENT.play)
     expect(texts(view)).toEqual([
-      '### Blackjack · Tyton',
+      '### 🃏 Blackjack · Tyton',
       'Dealer **7**\n## [7h] [back]',
       'Tyton **14**\n## [9s] [5d]',
       '-# Bet 100 · 900 left',
@@ -417,7 +417,7 @@ describe('the table', () => {
     const r = round({ hands: [hand(['9s', '5d'])], dealer: ['7h'] })
     const view = table(r, { name: '**Ty** @here', note: 'You still have this hand going.' })
     expect(texts(view)[0]).toBe(
-      '### Blackjack · \\*\\*Ty\\*\\* \\@here\n-# You still have this hand going.',
+      '### 🃏 Blackjack · \\*\\*Ty\\*\\* \\@here\n-# You still have this hand going.',
     )
   })
 
@@ -471,14 +471,14 @@ describe('work and balance', () => {
     const view = workView(result, 1004, 'Ty**ton**')
     expect(view.components[0]?.accent_color).toBe(ACCENT.win)
     expect(texts(view)).toEqual([
-      '**Ty\\*\\*ton\\*\\*** parked cars for the high rollers. **+4**',
-      '-# 💼 Work again <t:1796094300:R> · Balance 1,004',
+      '💼 **Ty\\*\\*ton\\*\\*** parked cars for the high rollers. **+4**',
+      '-# Work again <t:1796094300:R> · Balance 1,004',
     ])
   })
 
   it('keeps a line without "you" whole, after the name', () => {
     const view = workView({ ...result, line: 'Shift done.' }, 1004, 'Tyton')
-    expect(texts(view)[0]).toBe('**Tyton** · Shift done. **+4**')
+    expect(texts(view)[0]).toBe('💼 **Tyton** · Shift done. **+4**')
   })
 
   it('shows the wallet, the vault, the rank and the place', () => {
@@ -494,12 +494,12 @@ describe('work and balance', () => {
     }
     expect(balanceView(view).components[0]?.accent_color).toBe(TIER_COLORS.silver)
     expect(texts(balanceView(view))).toEqual([
-      '**Tyton** has **1,250 chips**',
+      '👛 **Tyton** has **1,250 chips**',
       '-# Vault 300 · Silver rank · 2nd of 7 · Test season ends <t:1798675200:R>',
     ])
     const over = balanceView({ ...view, balance: 1, season: { ...view.season, over: true } })
     expect(texts(over)).toEqual([
-      '**Tyton** has **1 chip**',
+      '👛 **Tyton** has **1 chip**',
       '-# Vault 300 · Silver rank · 2nd of 7 · Test season has ended',
     ])
   })
