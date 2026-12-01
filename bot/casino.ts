@@ -121,6 +121,13 @@ export function viaDiscord(path: string): string {
 /** Gateway errors from Netlify's edge: the request may not have reached the function. */
 const RETRY_STATUSES = new Set([502, 503, 504])
 
+/**
+ * A path under the Discord function that it does not serve. Asking for it
+ * starts the function if it has gone cold, and it answers 404 at once,
+ * before anything reads the database, so the database sleeps on.
+ */
+export const WARM_PATH = '/api/discord/warm'
+
 export class Casino {
   /** When the last call finished: how long the casino sat idle before the next one. */
   private lastCallEndedAt: number | null = null
@@ -134,6 +141,29 @@ export class Casino {
     this.secret = options.secret
     this.fetcher = options.fetcher ?? keepAliveFetcher()
     this.timeoutMs = options.timeoutMs ?? 15_000
+  }
+
+  /** Seconds since the bot's last call to the casino finished, or null before its first. */
+  quietSeconds(now = Date.now()): number | null {
+    return this.lastCallEndedAt === null ? null : (now - this.lastCallEndedAt) / 1000
+  }
+
+  /**
+   * Starts the casino's function if it has gone cold (WARM_PATH), so the
+   * command a member is typing finds it ready, with a connection open. It
+   * does not count as a call: the database may still be asleep. Never throws.
+   */
+  async warm(): Promise<void> {
+    try {
+      const res = await this.fetcher(this.url + WARM_PATH, {
+        method: 'GET',
+        headers: {},
+        signal: AbortSignal.timeout(this.timeoutMs),
+      })
+      await res.body?.cancel().catch(() => undefined)
+    } catch {
+      // A warm-up that fails changes nothing; the command will start the function itself.
+    }
   }
 
   /**

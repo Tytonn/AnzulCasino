@@ -313,7 +313,7 @@ describe('the dealer’s pace', () => {
     // Stand: the table as the click left it, the hole card's pause, then the result.
     stack('Tc')
     const stand = channel.click(IVY, hand, hand.button('Stand'))
-    stand.holdUpdate = sleep(150)
+    stand.holdUpdate = () => sleep(150)
     await paced.onInteraction(stand.interaction)
     expect(stand.answers).toEqual(['update', 'editReply'])
     expect(pauses).toHaveLength(1)
@@ -339,7 +339,8 @@ describe('Deal again', () => {
     stack('8s', '6h', '8d')
     const again = channel.click(FRANK, hand, hand.button('Deal again'))
     let letGo = () => undefined as void
-    again.holdUpdate = new Promise<void>((resolve) => (letGo = resolve))
+    const held = new Promise<void>((resolve) => (letGo = resolve))
+    again.holdUpdate = () => held
     const done = bot.onInteraction(again.interaction)
 
     // The casino deals while the update is still on its way.
@@ -406,6 +407,37 @@ describe('Deal again', () => {
     expect(next.text).toContain('Carol **16**\n## `8♠` `8♦`')
     expect(next.buttons.map((b) => b.label)).toEqual(['Hit', 'Stand', 'Double', 'Split'])
     await vi.waitFor(() => expect(hand.buttons).toEqual([]))
+  })
+})
+
+describe('a member typing', () => {
+  it('gets the casino’s function started after a quiet minute, and only for members with the role', async () => {
+    const fresh = new Casino({ url: 'https://casino.test', secret: SECRET, fetcher })
+    const handlers = createHandlers({ ...deps, casino: fresh, pause: async () => undefined })
+    handlers.onTyping(channel.startTyping(STRANGER))
+    handlers.onTyping(new Channel('1100000000000000999').startTyping(TYTON))
+    expect(calls).toEqual([])
+
+    // Once a minute is enough, whoever types.
+    handlers.onTyping(channel.startTyping(TYTON))
+    handlers.onTyping(channel.startTyping(ALICE))
+    expect(calls).toEqual(['GET /api/discord/warm'])
+    // It is not a call: the database may still be asleep.
+    expect(fresh.quietSeconds()).toBeNull()
+
+    // A casino that may be asleep shows the bot typing at once, however fast it answers.
+    await handlers.onMessage(channel.type(TYTON, '.bal'))
+    expect(channel.events).toEqual(['typing', 'post'])
+    await handlers.onMessage(channel.type(TYTON, '.bal'))
+    expect(channel.events).toEqual(['typing', 'post', 'post'])
+    expect(calls.filter((call) => call.endsWith('/warm'))).toHaveLength(1)
+  })
+
+  it('leaves a casino that answered in the last minute alone', async () => {
+    const handlers = createHandlers({ ...deps, pause: async () => undefined })
+    await handlers.onMessage(channel.type(TYTON, '.bal'))
+    handlers.onTyping(channel.startTyping(TYTON))
+    expect(calls).toEqual(['GET /api/discord/balance'])
   })
 })
 

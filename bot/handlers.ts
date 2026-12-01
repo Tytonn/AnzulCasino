@@ -28,9 +28,10 @@ import {
   type Message,
   MessageFlags,
   type MessageReplyOptions,
+  type Typing,
 } from 'discord.js'
 
-import type { DiscordBalance } from '../shared/features/discord.ts'
+import { COLD_AFTER_SECONDS, type DiscordBalance } from '../shared/features/discord.ts'
 import type { IncomeResponse } from '../shared/features/economy.ts'
 import type { BlackjackDetail, Move } from '../shared/games/blackjack.ts'
 import type { PlayResult, RoomState } from '../shared/rounds.ts'
@@ -56,8 +57,17 @@ import {
 export const DEFER_AFTER_MS = 1500
 /** How long a hint or a refusal stays before it deletes itself. .help stays three times as long. */
 export const HINT_MS = 20_000
-/** A typed command the casino has not answered by now shows the bot typing. */
+/**
+ * A typed command the casino has not answered by now shows the bot typing.
+ * After COLD_AFTER_SECONDS without a call, when the database may be asleep,
+ * the bot shows it at once.
+ */
 export const TYPING_AFTER_MS = 1000
+/**
+ * A member with the role who starts typing after this long without a call
+ * gets the casino's function started (Casino.warm), at most once a minute.
+ */
+export const WARM_AFTER_SECONDS = 60
 
 export interface Deps {
   config: BotConfig
@@ -243,11 +253,15 @@ export function createHandlers(deps: Deps) {
   const typing = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** Shows the bot typing in the channel if the casino is slow to answer. */
-  function typeIfSlow(id: string, channel: { sendTyping(): Promise<unknown> } | null) {
+  function typeIfSlow(
+    id: string,
+    channel: { sendTyping(): Promise<unknown> } | null,
+    afterMs = typingAfterMs,
+  ) {
     const timer = setTimeout(() => {
       typing.delete(id)
       channel?.sendTyping().catch(() => undefined)
-    }, typingAfterMs)
+    }, afterMs)
     typing.set(id, timer)
   }
 
@@ -449,7 +463,9 @@ export function createHandlers(deps: Deps) {
       return
     }
     const member = memberOf(guildMember)
-    typeIfSlow(message.id, message.channel)
+    const quiet = casino.quietSeconds()
+    const mayBeAsleep = quiet === null || quiet >= COLD_AFTER_SECONDS
+    typeIfSlow(message.id, message.channel, mayBeAsleep ? 0 : typingAfterMs)
     try {
       switch (parsed.command) {
         case 'bj':
@@ -579,6 +595,25 @@ export function createHandlers(deps: Deps) {
     }
   }
 
+  /** When the bot last started the casino's function for someone typing. */
+  let warmedAt = 0
+
+  /**
+   * A member with the role started typing in the channel: likely a command
+   * on its way. If the casino has been quiet a while, its function may have
+   * gone cold, so it starts now and the command finds it ready.
+   */
+  function onTyping(typing: Typing): void {
+    if (typing.channel.id !== config.channelId || !typing.inGuild()) return
+    if (!hasRole(typing.member, config.roleId)) return
+    const quiet = casino.quietSeconds()
+    const now = Date.now()
+    if (quiet !== null && quiet < WARM_AFTER_SECONDS) return
+    if (now - warmedAt < WARM_AFTER_SECONDS * 1000) return
+    warmedAt = now
+    void casino.warm()
+  }
+
   async function onInteraction(interaction: Interaction): Promise<void> {
     if (!interaction.isButton()) return
     const action = parseButtonId(interaction.customId)
@@ -598,5 +633,5 @@ export function createHandlers(deps: Deps) {
     else await againClick(interaction, action)
   }
 
-  return { onMessage, onInteraction }
+  return { onMessage, onInteraction, onTyping }
 }

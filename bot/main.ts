@@ -3,10 +3,11 @@
  * blackjack, work and balance in one Discord channel, played against a
  * deploy preview's casino. Start it with `npm run bot` (bot/README.md).
  *
- * It needs three gateway intents: Guilds, GuildMessages, and Message Content
- * (switched on in the developer portal), and only View Channel, Send
- * Messages and Read Message History in its channel. It never deletes a
- * member's message.
+ * It needs four gateway intents: Guilds, GuildMessages, GuildMessageTyping
+ * (a member typing in the channel gets the casino's function started), and
+ * Message Content (switched on in the developer portal), and only View
+ * Channel, Send Messages and Read Message History in its channel. It never
+ * deletes a member's message.
  */
 import { ActivityType, Client, Events, GatewayIntentBits, type TextBasedChannel } from 'discord.js'
 
@@ -48,6 +49,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMessageTyping,
     GatewayIntentBits.MessageContent,
   ],
   // Nobody is ever pinged, not even by a reply.
@@ -132,6 +134,7 @@ client.on(Events.InteractionCreate, (interaction) => {
     .onInteraction(interaction)
     .catch((error: unknown) => console.error('[bot] click failed', error))
 })
+client.on(Events.TypingStart, (typing) => handlers.onTyping(typing))
 client.on(Events.Warn, (warning) => console.warn('[discord]', warning))
 client.on(Events.Error, (error) => console.error('[discord]', error))
 // A promise nobody waited on is logged, not fatal: one bad message must not end the night.

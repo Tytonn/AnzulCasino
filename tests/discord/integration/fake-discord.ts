@@ -6,7 +6,7 @@
  * keeps everything the bot posts, so a test reads the channel as a member
  * would, and it throws if the bot deletes a member's message.
  */
-import type { Interaction, Message } from 'discord.js'
+import type { Interaction, Message, Typing } from 'discord.js'
 import { ComponentType, MessageFlags } from 'discord.js'
 
 import { DISCORD_EPOCH_MS } from '../../../shared/features/discord.ts'
@@ -185,6 +185,16 @@ export class Channel {
     } as unknown as Message
   }
 
+  /** A member starts typing here. */
+  startTyping(person: Person): Typing {
+    return {
+      channel: this,
+      inGuild: () => true,
+      member: guildMember(person),
+      user: { id: person.id },
+    } as unknown as Typing
+  }
+
   /** A member presses a button on a message here. */
   click(person: Person, message: Posted, button: any): FakeClick {
     return new FakeClick(this, person, message, button.custom_id as string)
@@ -216,8 +226,8 @@ export class FakeClick {
   firstAnswerMs: number | null = null
   /** Discord gave up waiting for an answer (after its 3 seconds), and refuses one now. */
   expired = false
-  /** Until this settles, Discord holds an update to the message: a slow round trip. */
-  holdUpdate: Promise<void> | null = null
+  /** Discord holds an update to the message until this settles: a slow round trip. */
+  holdUpdate: (() => Promise<void>) | null = null
 
   constructor(channel: Channel, person: Person, message: Posted, customId: string) {
     this.channel = channel
@@ -260,7 +270,7 @@ export class FakeClick {
 
   async update(options: any) {
     this.first('update')
-    if (this.holdUpdate) await this.holdUpdate
+    if (this.holdUpdate) await this.holdUpdate()
     await this.message.edit(options)
     this.replied = true
     return { resource: { message: { editedTimestamp: this.message.editedTimestamp } } }
