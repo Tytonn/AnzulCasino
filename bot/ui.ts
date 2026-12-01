@@ -125,13 +125,27 @@ export interface ButtonSpec {
   disabled?: boolean
 }
 
-/** A button. Its emoji is a plain one, such as 🪙. */
+/** Discord's longest button label. */
+export const LABEL_MOST = 80
+
+/** Text cut to fit, with an ellipsis, never splitting an emoji in two. */
+export function clip(content: string, most: number): string {
+  if (content.length <= most) return content
+  let kept = ''
+  for (const char of content) {
+    if (kept.length + char.length > most - 1) break
+    kept += char
+  }
+  return `${kept}…`
+}
+
+/** A button. Its emoji is a plain one, such as 🪙. A label too long for Discord is cut. */
 export function button(spec: ButtonSpec): APIButtonComponentWithCustomId {
   const emoji: APIMessageComponentEmoji | undefined = spec.emoji ? { name: spec.emoji } : undefined
   return {
     type: ComponentType.Button,
     style: spec.style ?? ButtonStyle.Secondary,
-    label: spec.label,
+    label: clip(spec.label, LABEL_MOST),
     custom_id: spec.id,
     ...(emoji ? { emoji } : {}),
     ...(spec.disabled ? { disabled: true } : {}),

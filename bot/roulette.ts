@@ -105,9 +105,29 @@ export function readBets(
   return { ok: true, bets }
 }
 
+/** How many of one player's bets, or wins, a card names; the rest are counted. */
+const NAMED_MOST = 4
+/** How many players a card lists, so a crowded wheel still fits in one message. */
+const PLAYERS_MOST = 20
+
+/** The first few of a list, then how many more. */
+function firstFew(items: readonly string[]): string[] {
+  if (items.length <= NAMED_MOST) return [...items]
+  return [...items.slice(0, NAMED_MOST), `and ${items.length - NAMED_MOST} more`]
+}
+
 /** "50 on Red · 25 on 17". */
 function betsLine(bets: readonly { spot: string; amount: number }[]): string {
-  return bets.map((b) => `${formatChips(b.amount)} on ${spotById(b.spot).name}`).join(' · ')
+  return firstFew(bets.map((b) => `${formatChips(b.amount)} on ${spotById(b.spot).name}`)).join(
+    ' · ',
+  )
+}
+
+/** One line a player, the first twenty, then how many more. */
+function playerLines(lines: readonly string[]): string {
+  if (lines.length <= PLAYERS_MOST) return lines.join('\n')
+  const more = lines.length - PLAYERS_MOST
+  return `${lines.slice(0, PLAYERS_MOST).join('\n')}\n-# and ${more === 1 ? '1 more player' : `${more} more players`}`
 }
 
 export type SpinPhase = 'betting' | 'rolling' | 'drawn'
@@ -138,7 +158,7 @@ export function spinView(input: SpinViewInput): Payload {
     const paid = table.rounds.reduce((sum, round) => sum + (round.payout ?? 0), 0)
     const lines = players.map((p) => {
       const net = p.net ?? 0
-      const wins = p.round.detail.wins.map((spot) => spotById(spot).name)
+      const wins = firstFew(p.round.detail.wins.map((spot) => spotById(spot).name))
       const won = wins.length > 0 ? ` · won on ${wins.join(', ')}` : ''
       return `**${nameOf(p.userId)}** ${signed(net)}${won}`
     })
@@ -147,14 +167,15 @@ export function spinView(input: SpinViewInput): Payload {
       // The ball shows the number; the word says its color for anyone who cannot see it.
       text(`## ${input.pocket(number)} ${COLOR_NAMES[pocketColor(number)]}`),
       divider,
-      text(lines.join('\n') || 'Nobody bet on this round.'),
+      text(playerLines(lines) || 'Nobody bet on this round.'),
       text(`-# ${formatChips(total)} bet · ${formatChips(paid)} paid back`),
     ])
   }
 
-  const bets = table.rounds.map(
-    (round) => `**${nameOf(round.userId)}** ${betsLine(round.detail.bets)}`,
-  )
+  const bets =
+    playerLines(
+      table.rounds.map((round) => `**${nameOf(round.userId)}** ${betsLine(round.detail.bets)}`),
+    ) || 'No bets yet.'
   const players = table.rounds.length
   const footer = `-# ${formatChips(total)} on the table · ${players === 1 ? '1 player' : `${players} players`}`
   if (input.phase === 'rolling') {
@@ -162,7 +183,7 @@ export function spinView(input: SpinViewInput): Payload {
       text(`${head}\n-# No more bets. The ball is rolling…`),
       text(`## 🎡`),
       divider,
-      text(bets.join('\n')),
+      text(bets),
       text(footer),
     ])
   }
@@ -171,7 +192,7 @@ export function spinView(input: SpinViewInput): Payload {
       `${head}\n-# Bets close ${relativeTime(table.closesAt)}. Each new bet moves it back a little.`,
     ),
     divider,
-    text(bets.join('\n')),
+    text(bets),
     text(footer),
     row([
       ...QUICK.map((q) =>

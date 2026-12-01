@@ -99,6 +99,7 @@ export function flipView(input: FlipInput): Payload {
     )
   }
   const room = landed.balance >= landed.stake && landed.balance >= landed.minBet
+  if (!room) notes.push(`too little to flip ${formatChips(landed.stake)} again`)
   const again = (side: Side) =>
     button({
       id: flipId(side, landed.stake, input.ownerId),

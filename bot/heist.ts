@@ -160,9 +160,19 @@ export function checkPlayer(input: {
   })
 }
 
+/** How many players the list names, so a crowded season still fits in one message. */
+const LISTED_MOST = 30
+
 /** A rob button: the target's player id and the member it is for. */
 export function robId(targetId: string, ownerId: string): string {
   return `rob:${targetId}:${ownerId}`
+}
+
+/** The list's lines, the first thirty, then how many more. */
+function listed(lines: readonly string[]): string {
+  if (lines.length <= LISTED_MOST) return lines.join('\n')
+  const more = lines.length - LISTED_MOST
+  return `${lines.slice(0, LISTED_MOST).join('\n')}\n-# and ${more === 1 ? '1 more player' : `${more} more players`}`
 }
 
 /** .rob alone: everyone the member could rob, what a steal would take, and a button for each. */
@@ -225,7 +235,7 @@ export function targetsView(input: {
       `${head}\n-# ${attempts} · a steal works ${formatShare(settings.stealSuccessPct)} of the time, unless a shield stops it`,
     ),
     divider,
-    text(lines.length > 0 ? lines.join('\n') : 'Nobody else is playing yet.'),
+    text(listed(lines) || 'Nobody else is playing yet.'),
   ]
   if (left > 0 && open.length > 0) {
     parts.push(
@@ -233,7 +243,7 @@ export function targetsView(input: {
         open.slice(0, 25).map((player) =>
           button({
             id: robId(player.userId, input.ownerId),
-            label: `Rob ${player.displayName}`.slice(0, 80),
+            label: `Rob ${player.displayName}`,
             emoji: '🦹',
             style: ButtonStyle.Danger,
           }),

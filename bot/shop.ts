@@ -102,7 +102,7 @@ export function shopView(input: {
   const week = heist.me.shieldsThisWeek
   let shieldWhy: string | null = null
   if (!open) shieldWhy = 'Not while steals are closed'
-  else if (charges >= settings.shieldMaxCharges) shieldWhy = `You hold the most, ${charges}`
+  else if (charges >= settings.shieldMaxCharges) shieldWhy = 'The most you can hold'
   else if (week >= settings.shieldWeeklyLimit) {
     shieldWhy = `${week} of ${settings.shieldWeeklyLimit} bought this week${heist.me.weekEndsAt ? `, more ${relativeTime(heist.me.weekEndsAt)}` : ''}`
   } else if (wallet < BigInt(shield)) shieldWhy = 'Not enough in your wallet'
