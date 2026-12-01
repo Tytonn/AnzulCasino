@@ -14,7 +14,16 @@ import { formatChips } from '../shared/chips.ts'
 import type { DropClaimResponse } from '../shared/features/economy.ts'
 import type { DiscordNews, DiscordNewsItem } from '../shared/features/discord.ts'
 import { CasinoError, type Member } from './casino.ts'
-import { Click, codeOf, type Feature, type Kit, type PostChannel, refusalText } from './kit.ts'
+import { DEFAULT_SETTINGS, type Settings } from './commands.ts'
+import {
+  Click,
+  codeOf,
+  type Feature,
+  forDiscord,
+  type Kit,
+  type PostChannel,
+  refusalText,
+} from './kit.ts'
 import {
   ACCENT,
   button,
@@ -47,9 +56,23 @@ function markOf(item: DiscordNewsItem): string {
   }
 }
 
+/**
+ * Ends a line of news as a sentence. The site writes its results bare
+ * ("Carol won 900 on Blackjack, 3x the bet"), and next to the bot's own
+ * lines a missing stop reads as cut off.
+ */
+export function asSentence(words: string): string {
+  const trimmed = words.trimEnd()
+  return /[.!?…:)\p{Extended_Pictographic}\uFE0F]$/u.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
 /** One post as a block of its own: its tone's color, its mark, its words. */
-function newsBlock(item: DiscordNewsItem, now: number): Payload['components'][number] {
-  const words = plainName(item.body)
+function newsBlock(
+  item: DiscordNewsItem,
+  now: number,
+  settings: Settings,
+): Payload['components'][number] {
+  const words = plainName(asSentence(forDiscord(item.body, settings)))
   const line = /^\p{Extended_Pictographic}/u.test(item.body) ? words : `${markOf(item)} ${words}`
   const notes: string[] = []
   if (item.kind !== 'news') notes.push('On the site')
@@ -60,10 +83,14 @@ function newsBlock(item: DiscordNewsItem, now: number): Payload['components'][nu
 }
 
 /** Several posts in one message, each in its own color, oldest first. */
-export function newsView(items: readonly DiscordNewsItem[], now = Date.now()): Payload {
+export function newsView(
+  items: readonly DiscordNewsItem[],
+  now = Date.now(),
+  settings: Settings = DEFAULT_SETTINGS,
+): Payload {
   return {
     flags: container(ACCENT.info, []).flags,
-    components: items.map((item) => newsBlock(item, now)),
+    components: items.map((item) => newsBlock(item, now, settings)),
   }
 }
 
@@ -213,7 +240,7 @@ export function news(kit: Kit): Feature {
       cursor = Math.max(cursor ?? 0, found.latest)
       let batch: DiscordNewsItem[] = []
       const flush = async () => {
-        if (batch.length > 0) await show(channel, newsView(batch))
+        if (batch.length > 0) await show(channel, newsView(batch, Date.now(), kit.settings()))
         batch = []
       }
       for (const item of found.items) {
@@ -263,6 +290,7 @@ export function news(kit: Kit): Feature {
     },
     buttons: {
       drop: {
+        oneAtATime: true,
         async run(call) {
           const { interaction, clicker, parts } = call
           const id = Number(parts[1])
@@ -286,8 +314,24 @@ export function news(kit: Kit): Feature {
               taken: 0,
               closed: null,
             }
-            card.names.push(clicker.displayName)
-            card.taken = Math.max(card.taken + 1, now?.claims.length ?? 0)
+            if (!now) {
+              card.names.push(clicker.displayName)
+              card.taken += 1
+            } else if (now.claims.length >= card.taken) {
+              // The casino's list of who grabbed, in order, the site's grabs and
+              // this one included. A grab answered at the same moment may know
+              // less than one already shown; that one stays.
+              const names = await kit.players.names(
+                clicker,
+                now.claims.map((claim) => claim.userId),
+                trace,
+              )
+              card.names = now.claims.flatMap((claim) => {
+                const name = names.get(claim.userId)
+                return name ? [name] : []
+              })
+              card.taken = now.claims.length
+            }
             if (now && !now.open) card.closed = card.taken >= card.winners ? 'empty' : 'newer'
             if (!held) drops.set(id, { card, message: null })
             timings.add(trace.sample(await click.show(dropView(card))))
@@ -300,7 +344,7 @@ export function news(kit: Kit): Feature {
               if (closed === 'empty') held.card.taken = held.card.winners
               await click.show(dropView(held.card))
             }
-            timings.add(trace.sample(await click.notice(refusalText(error))))
+            timings.add(trace.sample(await click.notice(refusalText(error, kit.settings()))))
           } finally {
             click.stopTimer()
           }

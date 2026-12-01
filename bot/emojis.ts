@@ -1,13 +1,15 @@
 /**
  * The bot's own emojis (application emojis): the cards, the coin and the
  * roulette numbers, drawn from the site's art by scripts/discord/ into
- * bot/assets/. On start the bot uploads whichever are missing, once per
- * Discord application; an app may own 2,000. Until one is there, it shows
- * as text: `A♠`, 👑, 🔴 17.
+ * bot/assets/, and two that move: the coin turning over in the air and the
+ * ball running round the wheel. On start the bot uploads whichever are
+ * missing, once per Discord application; an app may own 2,000. Until one is
+ * there, it shows as text: `A♠`, 👑, 🔴 17. A moving one shows as its still
+ * picture until then.
  *
  * Each set has a letter and an art version in its emojis' names (c1_As,
- * k1_heads, r1_17). Raise a set's version when its art changes: the bot then
- * uploads the new pictures and deletes the old.
+ * k1_heads, r1_17, m1_flip). Raise a set's version when its art changes: the
+ * bot then uploads the new pictures and deletes the old.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -22,11 +24,16 @@ import { ALL_CARDS, CARD_ART_VERSION, CARDS_DIR, cardAsText } from './cards.ts'
 /** A coin as the bot draws it: a face, or seen edge on while it spins. */
 export type CoinFace = Side | 'edge'
 
+/** The two that move: the coin turning over in the air, and the ball running round the wheel. */
+export type Motion = 'flip' | 'roll'
+
 export interface Emojis {
   card(card: Card | 'back'): string
   coin(face: CoinFace): string
   /** A roulette number on its color: 0 to 36. */
   pocket(n: number): string
+  /** The coin in the air or the ball rolling, moving where Discord plays animated emojis. */
+  moving(motion: Motion): string
 }
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -37,13 +44,17 @@ interface ArtSet<K extends string> {
   version: number
   dir: string
   keys: readonly K[]
+  /** Looping GIFs rather than PNGs. */
+  animated?: boolean
 }
 
 export const COIN_ART_VERSION = 1
 export const POCKET_ART_VERSION = 1
+export const MOTION_ART_VERSION = 1
 
 export const COIN_FACES: readonly CoinFace[] = ['heads', 'tails', 'edge']
 export const ALL_POCKETS: readonly string[] = Array.from({ length: POCKETS }, (_, n) => String(n))
+export const MOTIONS: readonly Motion[] = ['flip', 'roll']
 
 export const ART = {
   cards: { letter: 'c', version: CARD_ART_VERSION, dir: CARDS_DIR, keys: ALL_CARDS },
@@ -54,6 +65,13 @@ export const ART = {
     dir: join(ASSETS, 'pockets'),
     keys: ALL_POCKETS,
   },
+  motion: {
+    letter: 'm',
+    version: MOTION_ART_VERSION,
+    dir: join(ASSETS, 'motion'),
+    keys: MOTIONS,
+    animated: true,
+  },
 } as const satisfies Record<string, ArtSet<string>>
 
 type Sets = typeof ART
@@ -61,6 +79,11 @@ type Sets = typeof ART
 /** An emoji's name: c1_As, k1_heads, r1_17. Discord takes 2 to 32 letters, digits and underscores. */
 export function artName(set: ArtSet<string>, key: string): string {
   return `${set.letter}${set.version}_${key}`
+}
+
+/** A picture's file in its set's folder. */
+export function artFile(set: ArtSet<string>, key: string): string {
+  return join(set.dir, `${key}.${set.animated ? 'gif' : 'png'}`)
 }
 
 const COIN_TEXT: Record<CoinFace, string> = { heads: '👑', tails: '⭐', edge: '🪙' }
@@ -76,8 +99,21 @@ export function pocketAsText(n: number): string {
   return `${POCKET_DOTS[pocketColor(n)]} ${n}`
 }
 
+/** The coin up as text, and the ball as the wheel. */
+const MOTION_TEXT: Record<Motion, string> = { flip: COIN_TEXT.edge, roll: '🎡' }
+
+/** The coin in the air or the ball rolling, as text. */
+export function motionAsText(motion: Motion): string {
+  return MOTION_TEXT[motion]
+}
+
 /** Everything as text: the tests, and the bot until its emojis are uploaded. */
-export const textEmojis: Emojis = { card: cardAsText, coin: coinAsText, pocket: pocketAsText }
+export const textEmojis: Emojis = {
+  card: cardAsText,
+  coin: coinAsText,
+  pocket: pocketAsText,
+  moving: motionAsText,
+}
 
 export class BotEmojis implements Emojis {
   private readonly ids = new Map<string, string>()
@@ -90,7 +126,9 @@ export class BotEmojis implements Emojis {
   private drawn(set: ArtSet<string>, key: string): string | null {
     const name = artName(set, key)
     const id = this.ids.get(name)
-    return id ? `<:${name}:${id}>` : null
+    if (!id) return null
+    // An animated emoji written without its `a` shows its first frame, standing still.
+    return set.animated ? `<a:${name}:${id}>` : `<:${name}:${id}>`
   }
 
   readonly card = (card: Card | 'back'): string =>
@@ -100,6 +138,11 @@ export class BotEmojis implements Emojis {
 
   readonly pocket = (n: number): string =>
     this.drawn(this.sets.pockets, String(n)) ?? pocketAsText(n)
+
+  /** The moving picture, or the still one if it is missing: the coin edge on, or the wheel. */
+  readonly moving = (motion: Motion): string =>
+    this.drawn(this.sets.motion, motion) ??
+    (motion === 'flip' ? this.coin('edge') : motionAsText(motion))
 
   /** How many of the bot's emojis are ready. */
   get ready(): number {
@@ -135,7 +178,9 @@ export class BotEmojis implements Emojis {
     for (const { set, key } of missing) {
       const name = artName(set, key)
       try {
-        const attachment = await readFile(join(set.dir, `${key}.png`))
+        const picture = await readFile(artFile(set, key))
+        // A data URL that says what the picture is, so Discord keeps a GIF moving.
+        const attachment = `data:image/${set.animated ? 'gif' : 'png'};base64,${picture.toString('base64')}`
         const emoji = await application.emojis.create({ attachment, name })
         this.ids.set(name, emoji.id)
         uploaded++

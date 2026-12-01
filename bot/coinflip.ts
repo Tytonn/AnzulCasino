@@ -17,7 +17,7 @@ import { type CoinflipDetail, SIDE_NAMES, type Side } from '../shared/games/coin
 import type { PlayResult } from '../shared/rounds.ts'
 import { type CallSink, CasinoError, type Member } from './casino.ts'
 import { called, splitSide } from './commands.ts'
-import type { CoinFace } from './emojis.ts'
+import type { CoinFace, Motion } from './emojis.ts'
 import { codeOf, type Feature, type Kit, refusalText } from './kit.ts'
 import { ACCENT, button, container, type Payload, plainName, row, signed, text } from './ui.ts'
 
@@ -44,6 +44,8 @@ export interface FlipInput {
   /** The bet: as typed while the coin is up, the stake once it lands. */
   bet: string
   coin: (face: CoinFace) => string
+  /** The coin turning over while it is in the air. */
+  moving: (motion: Motion) => string
   /** Null while the coin is in the air. */
   landed: {
     face: Side
@@ -81,7 +83,7 @@ export function flipView(input: FlipInput): Payload {
   if (!landed) {
     return container(ACCENT.play, [
       text(head),
-      text(`## ${input.coin('edge')}`),
+      text(`## ${input.moving('flip')}`),
       text(`${name} calls **${input.call}** for **${plainName(input.bet)}**… the coin is up.`),
     ])
   }
@@ -156,6 +158,7 @@ export function coinflip(kit: Kit): Feature {
       call: side,
       bet: String(done.round.stake),
       coin: kit.emojis.coin,
+      moving: kit.emojis.moving,
       landed: {
         face,
         stake: done.round.stake,
@@ -198,6 +201,7 @@ export function coinflip(kit: Kit): Feature {
             call: side,
             bet: split.rest,
             coin: kit.emojis.coin,
+            moving: kit.emojis.moving,
             landed: null,
           }),
         )
@@ -214,7 +218,9 @@ export function coinflip(kit: Kit): Feature {
           if (!(error instanceof CasinoError)) throw error
           trace.outcome = codeOf(error)
           // The coin comes down without a flip: the reason shows, then goes.
-          await up.edit(container(ACCENT.even, [text(refusalText(error))])).catch(() => undefined)
+          await up
+            .edit(container(ACCENT.even, [text(refusalText(error, kit.settings()))]))
+            .catch(() => undefined)
           setTimeout(() => void up.delete().catch(() => undefined), kit.hintMs).unref()
           timings.add(trace.sample(up.createdTimestamp))
         }
@@ -250,6 +256,7 @@ export function coinflip(kit: Kit): Feature {
                 call: action.side,
                 bet: formatChips(action.bet),
                 coin: kit.emojis.coin,
+                moving: kit.emojis.moving,
                 landed: null,
               }),
               withResponse: true,
@@ -274,7 +281,10 @@ export function coinflip(kit: Kit): Feature {
                 .editReply({ flags: MessageFlags.IsComponentsV2, components: before as never })
                 .catch(() => undefined)
               const sent = await interaction
-                .followUp({ content: refusalText(error), flags: MessageFlags.Ephemeral })
+                .followUp({
+                  content: refusalText(error, kit.settings()),
+                  flags: MessageFlags.Ephemeral,
+                })
                 .catch(() => null)
               timings.add(trace.sample(sent?.createdTimestamp ?? Date.now()))
             }

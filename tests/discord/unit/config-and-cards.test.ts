@@ -1,8 +1,8 @@
 /**
  * The bot's settings (bot/config.ts), which say in plain words what is
  * missing or wrong, and its emojis (bot/emojis.ts): one picture for each
- * card and the back, the coin's faces and each roulette number, small
- * enough for Discord, uploaded once per app.
+ * card and the back, the coin's faces and each roulette number, and the two
+ * that move, small enough for Discord, uploaded once per app.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -20,9 +20,11 @@ import {
 import { ConfigError, readConfig, signInProblem } from '../../../bot/config.ts'
 import {
   ART,
+  artFile,
   artName,
   BotEmojis,
   coinAsText,
+  motionAsText,
   pocketAsText,
   textEmojis,
 } from '../../../bot/emojis.ts'
@@ -119,23 +121,38 @@ function pngSize(png: Buffer) {
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
 }
 
+/** The width and height in a GIF's header. */
+function gifSize(gif: Buffer) {
+  return { width: gif.readUInt16LE(6), height: gif.readUInt16LE(8) }
+}
+
 describe('emojis', () => {
-  it('has a 128-pixel picture under Discord’s 256 KiB for each card, coin face and number', async () => {
+  it('has a 128-pixel picture under Discord’s 256 KiB for each card, coin face and number, and two that move', async () => {
     expect(ALL_CARDS).toHaveLength(53)
     expect(ART.cards.dir).toBe(CARDS_DIR)
     expect(ART.coins.keys).toEqual(['heads', 'tails', 'edge'])
     expect(ART.pockets.keys).toHaveLength(37)
+    expect(ART.motion.keys).toEqual(['flip', 'roll'])
     for (const set of Object.values(ART)) {
       for (const key of set.keys) {
-        const png = await readFile(join(set.dir, `${key}.png`))
-        expect(png.subarray(1, 4).toString(), key).toBe('PNG')
-        expect(pngSize(png), key).toEqual({ width: 128, height: 128 })
-        expect(png.length, key).toBeLessThan(256 * 1024)
+        const picture = await readFile(artFile(set, key))
+        if ('animated' in set) {
+          expect(artFile(set, key)).toBe(join(set.dir, `${key}.gif`))
+          expect(picture.subarray(0, 6).toString(), key).toBe('GIF89a')
+          expect(gifSize(picture), key).toEqual({ width: 128, height: 128 })
+          // It loops for as long as it is on screen.
+          expect(picture.includes('NETSCAPE2.0'), key).toBe(true)
+        } else {
+          expect(artFile(set, key)).toBe(join(set.dir, `${key}.png`))
+          expect(picture.subarray(1, 4).toString(), key).toBe('PNG')
+          expect(pngSize(picture), key).toEqual({ width: 128, height: 128 })
+        }
+        expect(picture.length, key).toBeLessThan(256 * 1024)
         expect(artName(set, key)).toMatch(/^[a-zA-Z0-9_]{2,32}$/)
       }
     }
     // Every set has its own letter: an old version is told apart from another set's.
-    expect(new Set(Object.values(ART).map((set) => set.letter)).size).toBe(3)
+    expect(new Set(Object.values(ART).map((set) => set.letter)).size).toBe(4)
   })
 
   it('names each emoji after its card and the art version, within Discord’s rules', () => {
@@ -154,11 +171,21 @@ describe('emojis', () => {
     expect(pocketAsText(0)).toBe('🟢 0')
     expect(pocketAsText(17)).toBe('⚫ 17')
     expect(pocketAsText(32)).toBe('🔴 32')
+    expect(motionAsText('flip')).toBe('🪙')
+    expect(motionAsText('roll')).toBe('🎡')
     const fresh = new BotEmojis()
-    expect([fresh.card('Qd'), fresh.coin('heads'), fresh.pocket(1)]).toEqual([
+    expect([
+      fresh.card('Qd'),
+      fresh.coin('heads'),
+      fresh.pocket(1),
+      fresh.moving('flip'),
+      fresh.moving('roll'),
+    ]).toEqual([
       textEmojis.card('Qd'),
       textEmojis.coin('heads'),
       textEmojis.pocket(1),
+      textEmojis.moving('flip'),
+      textEmojis.moving('roll'),
     ])
   })
 
@@ -175,6 +202,8 @@ describe('emojis', () => {
     function app(owned: string[], refuse: string[] = []) {
       const deleted: string[] = []
       const created: string[] = []
+      /** What each upload sent, by emoji name. */
+      const sent = new Map<string, string>()
       let next = 1000
       const emoji = (name: string) => ({
         id: String(next++),
@@ -185,44 +214,55 @@ describe('emojis', () => {
       const application = {
         emojis: {
           fetch: async () => ownedEmojis,
-          create: async ({ name }: { attachment: Buffer; name: string }) => {
+          create: async ({ attachment, name }: { attachment: string; name: string }) => {
             if (refuse.includes(name)) throw new Error('Maximum number of emojis reached')
             created.push(name)
+            sent.set(name, attachment)
             return emoji(name)
           },
         },
       } as unknown as ClientApplication
-      return { application, deleted, created }
+      return { application, deleted, created, sent }
     }
 
     it('uploads the art the app is missing, deletes older art, and draws the rest as emojis', async () => {
       const oldCard = 'c0_As'
       const oldCoin = 'k0_heads'
       const have = emojiName('As')
-      const { application, deleted, created } = app([oldCard, oldCoin, have, 'party'])
+      const { application, deleted, created, sent } = app([oldCard, oldCoin, have, 'party'])
       const emojis = new BotEmojis()
       await emojis.sync(application)
       expect(deleted).toEqual([oldCard, oldCoin])
-      expect(created).toHaveLength(53 + 3 + 37 - 1)
+      expect(created).toHaveLength(53 + 3 + 37 + 2 - 1)
       expect(created).not.toContain(have)
       expect(created).toContain('k1_edge')
       expect(created).toContain('r1_36')
-      expect(emojis.ready).toBeGreaterThanOrEqual(93)
+      expect(created).toContain('m1_flip')
+      expect(emojis.ready).toBeGreaterThanOrEqual(95)
       expect(emojis.card('As')).toMatch(new RegExp(`^<:${have}:\\d+>$`))
       expect(emojis.card('back')).toMatch(/^<:c\d+_back:\d+>$/)
       expect(emojis.coin('tails')).toMatch(/^<:k1_tails:\d+>$/)
       expect(emojis.pocket(0)).toMatch(/^<:r1_0:\d+>$/)
+      // The two that move are written with an `a`, or Discord shows them standing still.
+      expect(emojis.moving('flip')).toMatch(/^<a:m1_flip:\d+>$/)
+      expect(emojis.moving('roll')).toMatch(/^<a:m1_roll:\d+>$/)
+      // Each picture goes up saying what it is: GIF89a and a PNG's signature in base 64.
+      expect(sent.get('m1_roll')).toMatch(/^data:image\/gif;base64,R0lGODlh/)
+      expect(sent.get('r1_36')).toMatch(/^data:image\/png;base64,iVBORw0KGgo/)
     })
 
     it('keeps going when Discord refuses one, and draws that one as text', async () => {
-      const { application } = app([], [emojiName('Kc'), 'r1_17'])
+      const { application } = app([], [emojiName('Kc'), 'r1_17', 'm1_flip', 'm1_roll'])
       const emojis = new BotEmojis()
       await emojis.sync(application)
       expect(emojis.card('Kc')).toBe('`K♣`')
       expect(emojis.card('Kd')).toMatch(/^<:/)
       expect(emojis.pocket(17)).toBe('⚫ 17')
       expect(emojis.pocket(18)).toMatch(/^<:/)
-      expect(console.error).toHaveBeenCalledTimes(2)
+      // A moving one Discord refused shows as its still picture: the coin edge on, the wheel.
+      expect(emojis.moving('flip')).toMatch(/^<:k1_edge:\d+>$/)
+      expect(emojis.moving('roll')).toBe('🎡')
+      expect(console.error).toHaveBeenCalledTimes(4)
     })
   })
 })

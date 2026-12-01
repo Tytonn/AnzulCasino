@@ -183,6 +183,9 @@ export function createHandlers(deps: Deps) {
     }
   }
 
+  /** Presses being answered, by member and message, for buttons that take one at a time. */
+  const pressing = new Set<string>()
+
   /** The channel a click came from, if the bot can post in it. */
   function channelOf(interaction: ButtonInteraction | ModalSubmitInteraction): PostChannel | null {
     const channel = interaction.channel
@@ -229,13 +232,25 @@ export function createHandlers(deps: Deps) {
       return
     }
     const clicker = clickerOf(interaction)
+    const pressed = handler.oneAtATime ? `${interaction.user.id}:${interaction.message.id}` : null
+    if (pressed !== null) {
+      if (pressing.has(pressed)) {
+        await interaction.deferUpdate()
+        return
+      }
+      pressing.add(pressed)
+    }
     const callsBefore = casino.calls
-    await handler.run({
-      interaction,
-      clicker,
-      parts,
-      trace: (name) => new Trace('button', name, interaction.id),
-    })
+    try {
+      await handler.run({
+        interaction,
+        clicker,
+        parts,
+        trace: (name) => new Trace('button', name, interaction.id),
+      })
+    } finally {
+      if (pressed !== null) pressing.delete(pressed)
+    }
     if (casino.calls > callsBefore) answered(channelOf(interaction), clicker)
   }
 

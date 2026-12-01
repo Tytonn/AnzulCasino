@@ -116,7 +116,7 @@ export function standings(kit: Kit): Feature {
         } catch (error) {
           if (!(error instanceof CasinoError)) throw error
           trace.outcome = codeOf(error)
-          kit.timings.add(trace.sample(await kit.hint(message, refusalText(error))))
+          kit.timings.add(trace.sample(await kit.hint(message, refusalText(error, kit.settings()))))
         }
       },
       lb: (call) =>

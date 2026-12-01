@@ -97,9 +97,25 @@ export function clickerOf(interaction: ButtonInteraction | ModalSubmitInteractio
   return { id: user.id, username: user.username, displayName }
 }
 
+/**
+ * The casino's words as Discord reads them: its messages are written for
+ * the site, so the site's Shop is the shop command here, and "reload the
+ * page" has no page to reload.
+ */
+export function forDiscord(words: string, settings: Settings = DEFAULT_SETTINGS): string {
+  const shop = `${settings.prefix}${settings.words.shop[0] ?? 'shop'}`
+  return words
+    .replace(/ in the Shop\b/g, ` with ${shop}`)
+    .replace(/ Reload the (?:chat|page) and try again\./g, '')
+    .replace(
+      / Reload the page, and if it keeps happening, ask the admin\./g,
+      ' If it keeps happening, ask the admin.',
+    )
+}
+
 /** What the casino said no to, or why it did not answer, in words for the channel. */
-export function refusalText(error: CasinoError): string {
-  if (error.refusal) return error.message
+export function refusalText(error: CasinoError, settings: Settings = DEFAULT_SETTINGS): string {
+  if (error.refusal) return forDiscord(error.message, settings)
   if (error.status === 401 || error.status === 403) {
     console.error(`[casino] ${error.code}: ${error.message}`)
     return 'The casino turned the bot away. Tyton can check the bot’s log.'
@@ -276,6 +292,12 @@ export interface ButtonHandler {
   ownerOf?(parts: string[]): string | null
   /** What a member who presses someone else's button is told, only them. */
   notYours?(ownerId: string): string
+  /**
+   * Lets go of a second press by the same member on the same message while
+   * the first is still being answered, so a double click buys, steals or
+   * grabs once.
+   */
+  oneAtATime?: boolean
   run(call: ButtonCall): Promise<void>
 }
 
@@ -398,7 +420,7 @@ export function createKit(deps: Deps, settings: () => Settings = () => DEFAULT_S
     } catch (error) {
       if (!(error instanceof CasinoError)) throw error
       trace.outcome = codeOf(error)
-      const words = refused?.(error) ?? refusalText(error)
+      const words = refused?.(error) ?? refusalText(error, settings())
       deps.timings.add(trace.sample(await hint(message, words)))
     }
   }

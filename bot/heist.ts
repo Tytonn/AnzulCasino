@@ -338,7 +338,7 @@ export function heist(kit: Kit): Feature {
         } catch (error) {
           if (!(error instanceof CasinoError)) throw error
           trace.outcome = codeOf(error)
-          timings.add(trace.sample(await kit.hint(message, refusalText(error))))
+          timings.add(trace.sample(await kit.hint(message, refusalText(error, kit.settings()))))
         }
       },
     },
@@ -347,6 +347,7 @@ export function heist(kit: Kit): Feature {
         ownerOf: (parts) => (parts.length === 3 ? (parts[2] ?? null) : null),
         notYours: () =>
           `Those are someone else’s targets. Pick your own with ${called(kit.settings(), 'rob')}.`,
+        oneAtATime: true,
         async run(call) {
           const { interaction, clicker: member, parts } = call
           const targetId = parts[1] ?? ''
@@ -365,7 +366,7 @@ export function heist(kit: Kit): Feature {
           } catch (error) {
             if (!(error instanceof CasinoError)) throw error
             trace.outcome = codeOf(error)
-            timings.add(trace.sample(await click.notice(refusalText(error))))
+            timings.add(trace.sample(await click.notice(refusalText(error, kit.settings()))))
           } finally {
             click.stopTimer()
           }

@@ -37,6 +37,7 @@ import {
 } from '../shared/games/roulette.ts'
 import { CasinoError, type Member } from './casino.ts'
 import { called } from './commands.ts'
+import type { Motion } from './emojis.ts'
 import { codeOf, type Feature, type Kit, refusalText } from './kit.ts'
 import type { Trace } from './timing.ts'
 import {
@@ -146,6 +147,8 @@ export interface SpinViewInput {
   /** Each player's name, by player id. */
   names: ReadonlyMap<string, string>
   pocket: (n: number) => string
+  /** The ball running round the wheel while the number is drawn. */
+  moving: (motion: Motion) => string
 }
 
 /** A quick bet's button: the round and the spot, or `any` for Other bet. */
@@ -189,7 +192,7 @@ export function spinView(input: SpinViewInput): Payload {
   if (input.phase === 'rolling') {
     return container(ACCENT.play, [
       text(`${head}\n-# No more bets. The ball is rolling…`),
-      text(`## 🎡`),
+      text(`## ${input.moving('roll')}`),
       divider,
       text(bets),
       text(footer),
@@ -331,7 +334,13 @@ export function roulette(kit: Kit): Feature {
       member,
       spin.table.rounds.map((round) => round.userId),
     )
-    return spinView({ table: spin.table, phase, names, pocket: kit.emojis.pocket })
+    return spinView({
+      table: spin.table,
+      phase,
+      names,
+      pocket: kit.emojis.pocket,
+      moving: kit.emojis.moving,
+    })
   }
 
   /** Edits the card, if it is up. Never throws: a card that cannot be edited stays as it was. */
@@ -495,7 +504,7 @@ export function roulette(kit: Kit): Feature {
         } catch (error) {
           if (!(error instanceof CasinoError)) throw error
           trace.outcome = codeOf(error)
-          timings.add(trace.sample(await kit.hint(message, refusalText(error))))
+          timings.add(trace.sample(await kit.hint(message, refusalText(error, kit.settings()))))
         }
       },
     },
@@ -586,7 +595,10 @@ export function roulette(kit: Kit): Feature {
             if (!(error instanceof CasinoError)) throw error
             trace.outcome = codeOf(error)
             const sent = await interaction
-              .followUp({ content: refusalText(error), flags: MessageFlags.Ephemeral })
+              .followUp({
+                content: refusalText(error, kit.settings()),
+                flags: MessageFlags.Ephemeral,
+              })
               .catch(() => null)
             timings.add(trace.sample(sent?.createdTimestamp ?? Date.now()))
           }

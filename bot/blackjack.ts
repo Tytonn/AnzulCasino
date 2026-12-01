@@ -173,7 +173,7 @@ export function blackjack(kit: Kit): Feature {
         timings.add(trace.sample(await click.notice('That hand is over. Deal a new one.')))
         return
       }
-      timings.add(trace.sample(await click.notice(refusalText(error))))
+      timings.add(trace.sample(await click.notice(refusalText(error, kit.settings()))))
     } finally {
       click.stopTimer()
       busy.delete(action.roundId)
@@ -237,7 +237,7 @@ export function blackjack(kit: Kit): Feature {
       if (!(error instanceof CasinoError)) throw error
       trace.outcome = codeOf(error)
       const sent = await interaction
-        .followUp({ content: refusalText(error), flags: MessageFlags.Ephemeral })
+        .followUp({ content: refusalText(error, kit.settings()), flags: MessageFlags.Ephemeral })
         .catch(() => null)
       timings.add(trace.sample(sent?.createdTimestamp ?? Date.now()))
     } finally {
@@ -264,7 +264,7 @@ export function blackjack(kit: Kit): Feature {
         } catch (error) {
           if (!(error instanceof CasinoError)) throw error
           trace.outcome = codeOf(error)
-          timings.add(trace.sample(await kit.hint(message, refusalText(error))))
+          timings.add(trace.sample(await kit.hint(message, refusalText(error, kit.settings()))))
         }
       },
     },

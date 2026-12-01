@@ -246,7 +246,7 @@ export function shop(kit: Kit): Feature {
       if (!(error instanceof CasinoError)) throw error
       trace.outcome = codeOf(error)
       if (deferring) await deferring
-      const words = refusalText(error)
+      const words = refusalText(error, kit.settings())
       if (interaction.deferred || interaction.replied) {
         const sent = await interaction.editReply({ content: words })
         timings.add(trace.sample(sent.editedTimestamp ?? Date.now()))
@@ -276,6 +276,7 @@ export function shop(kit: Kit): Feature {
         ownerOf: (parts) => parseShopId(parts)?.ownerId ?? null,
         notYours: () =>
           `That is someone else’s shop. Open your own with ${called(kit.settings(), 'shop')}.`,
+        oneAtATime: true,
         async run(call) {
           const { interaction, clicker: member } = call
           const action = parseShopId(call.parts)
@@ -315,7 +316,7 @@ export function shop(kit: Kit): Feature {
           } catch (error) {
             if (!(error instanceof CasinoError)) throw error
             trace.outcome = codeOf(error)
-            timings.add(trace.sample(await click.notice(refusalText(error))))
+            timings.add(trace.sample(await click.notice(refusalText(error, kit.settings()))))
           } finally {
             click.stopTimer()
           }

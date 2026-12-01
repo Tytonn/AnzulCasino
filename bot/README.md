@@ -63,7 +63,7 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 - **Gateway intents:** Guilds, Guild Messages, Guild Message Typing and **Message Content**. Only Message Content is switched on in the developer portal (Bot > Privileged Gateway Intents); a small private bot like this one needs no approval for it. Guild Message Typing tells the bot a member is typing, so it can start the casino's function before the command arrives (see Speed).
 - **Permissions:** View Channel, Send Messages and Read Message History in the bot's channel, and nothing else: `68608`. The invite link is `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot&permissions=68608`.
 - **Public Bot** off, so only Tyton can add it to a server.
-- **Emojis** are the app's own (an app may own 2,000; they need no Use External Emojis permission): 53 cards, 3 coin faces and 37 roulette balls, 93 in all. On start the bot uploads whichever of the pictures in `assets/` are missing, once per app, and replaces any drawn by an older version of its art. Until they are there, they show as text: `A♠` for a card, 👑 and ⭐ for the coin, `🔴 17` for a ball. The cards are drawn from the site's card art by `scripts/discord/card-emojis.ts`; the coins and balls from the site's coin flip and roulette colors and icons by `scripts/discord/game-emojis.ts`.
+- **Emojis** are the app's own (an app may own 2,000; they need no Use External Emojis permission): 53 cards, 3 coin faces, 37 roulette balls and 2 that move, 95 in all. The two that move are looping GIFs: the coin turning over while it is in the air, and the ball running round the wheel while a spin is drawn. On start the bot uploads whichever of the pictures in `assets/` are missing, once per app, and replaces any drawn by an older version of its art. Until they are there, they show as text: `A♠` for a card, 👑 and ⭐ for the coin, `🔴 17` for a ball, 🪙 and 🎡 for the two that move (or the still coin, if only the moving one is missing). Members who turned off animated emojis in Discord see the first frame. The cards are drawn from the site's card art by `scripts/discord/card-emojis.ts`; the coins, balls and the two that move from the site's coin flip and roulette colors, icons and small wheel by `scripts/discord/game-emojis.ts` (its GIFs need ffmpeg).
 
 ## Running it
 
@@ -74,7 +74,7 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 [casino] connected to https://deploy-preview-23--playanzul.netlify.app (deploy-preview): Test season, ending ...
 [discord] signed in as Anzul Casino#1234.
 [discord] playing in #casino for members with @Players (5 cached).
-[emojis] 93 of 93 emojis ready, 93 uploaded now.
+[emojis] 95 of 95 emojis ready, 95 uploaded now.
 ```
 
 When something is set up wrong, the log says what to fix, in the same words as the setting or the portal:
@@ -148,7 +148,7 @@ Each line goes to the bot's log (`[timing] command bj ok · 812 ms (...)`) and, 
 | `commands.ts` | Reading `.bj 100`, the casino's words for each command, and suggesting a fix for a typo |
 | `casino.ts` | The signed API client: joins new members, retries once, times each call, keeps connections open and warms the function |
 | `timing.ts` | The timing log |
-| `emojis.ts`, `cards.ts`, `assets/` | The bot's emojis: cards, coins and roulette balls |
+| `emojis.ts`, `cards.ts`, `assets/` | The bot's emojis: cards, coins, roulette balls, and the coin and ball in motion |
 | `config.ts` | The settings |
 
 The casino's side is `server/features/discord/`, `server/lib/bot.ts` and `netlify/functions/discord-api.ts`, bundled on Netlify by `scripts/discord/bundle-function.ts`. Tests are in `tests/discord/`: `bot-handlers.test.ts` plays whole hands through a stand-in Discord against the real API and database, `bot-features.test.ts` does the same for every other command, button, form and the news, `features.test.ts` checks every card against Discord's limits, and `bundle.test.ts` plays a hand through the bundled function.

@@ -22,11 +22,13 @@ import type { StealOutcome } from '../../../shared/steals.ts'
 import type { RouletteBet, RouletteTable } from '../../../shared/games/roulette.ts'
 import type { RoundView } from '../../../shared/rounds.ts'
 import { type FlipInput, flipId, flipView, parseFlipId } from '../../../bot/coinflip.ts'
+import { CasinoError } from '../../../bot/casino.ts'
 import { DEFAULT_SETTINGS } from '../../../bot/commands.ts'
 import { collectView, incomeView } from '../../../bot/economy.ts'
-import { coinAsText, pocketAsText } from '../../../bot/emojis.ts'
+import { coinAsText, motionAsText, pocketAsText } from '../../../bot/emojis.ts'
 import { robId, stealView, targetsView, vaultView } from '../../../bot/heist.ts'
-import { type DropCard, dropId, dropView, newsView } from '../../../bot/news.ts'
+import { forDiscord, refusalText } from '../../../bot/kit.ts'
+import { asSentence, type DropCard, dropId, dropView, newsView } from '../../../bot/news.ts'
 import {
   betModal,
   POCKET_ACCENT,
@@ -322,6 +324,7 @@ describe('the coin flip', () => {
         call: 'heads',
         bet: '50',
         coin: coinAsText,
+        moving: motionAsText,
         landed: result,
         ...extra,
       }),
@@ -438,7 +441,7 @@ describe('roulette', () => {
     ['u2', 'Alice'],
   ])
   const spin = (table: RouletteTable, phase: SpinPhase) =>
-    card(spinView({ table, phase, names, pocket: pocketAsText }))
+    card(spinView({ table, phase, names, pocket: pocketAsText, moving: motionAsText }))
 
   it('reads bets as the site’s message box does', () => {
     expect(readBets('50 red', '.rl')).toEqual({ ok: true, bets: [{ amount: '50', spot: 'red' }] })
@@ -838,7 +841,7 @@ describe('the news', () => {
         [
           item({ id: 1, body: '⭐ Gold rank unlocks today.' }),
           item({ id: 2, kind: 'steal', tone: 'win', body: 'Alice robbed Bob of 40.' }),
-          item({ id: 3, kind: 'round', tone: 'loss', body: 'Carol lost 900 on blackjack.' }),
+          item({ id: 3, kind: 'round', tone: 'loss', body: 'Carol lost 900 on Blackjack' }),
           item({ id: 4, body: 'The season ends tomorrow.', createdAt: at(-5 * MINUTE) }),
         ],
         NOW,
@@ -848,14 +851,26 @@ describe('the news', () => {
     expect(textsOf(view)).toEqual([
       '⭐ Gold rank unlocks today.',
       '🦹 Alice robbed Bob of 40.\n-# On the site',
-      '💸 Carol lost 900 on blackjack.\n-# On the site',
+      '💸 Carol lost 900 on Blackjack.\n-# On the site',
       `📣 The season ends tomorrow.\n-# ${relativeTime(at(-5 * MINUTE))}`,
     ])
   })
 
   it('keeps a name in the news a name', () => {
     const view = card(newsView([item({ body: '**Ty** <@1> hit the jackpot' })], NOW))
-    expect(textOf(view)).toBe('📣 \\*\\*Ty\\*\\* \\<\\@1\\> hit the jackpot')
+    expect(textOf(view)).toBe('📣 \\*\\*Ty\\*\\* \\<\\@1\\> hit the jackpot.')
+  })
+
+  it('ends a bare result from the site as a sentence, and leaves a finished one alone', () => {
+    expect(asSentence('Carol won 900 on Blackjack, 3x the bet')).toBe(
+      'Carol won 900 on Blackjack, 3x the bet.',
+    )
+    expect(asSentence('Alice robbed Bob of 40.')).toBe('Alice robbed Bob of 40.')
+    expect(asSentence('The season ends tomorrow!')).toBe('The season ends tomorrow!')
+    expect(asSentence('Last day of the season 🏁')).toBe('Last day of the season 🏁')
+    expect(asSentence('Ty went all in on Roulette and lost 500 ')).toBe(
+      'Ty went all in on Roulette and lost 500.',
+    )
   })
 
   const drop = (extra: Partial<DropCard> = {}): DropCard => ({
@@ -903,6 +918,64 @@ describe('the news', () => {
     )
     expect(textOf(card(dropView(drop({ closed: 'over', taken: 1, names: ['A'] }))))).toContain(
       '-# Closed: the season is over',
+    )
+  })
+})
+
+// ---------------------------------------------------------------- the casino's words
+
+describe('the casino’s words in Discord', () => {
+  it('points to the shop command where the site says its Shop', () => {
+    expect(
+      forDiscord(
+        '🔓 Bronze rank is open: 1,500 chips for 150 a day in income. Buy it in the Shop.',
+      ),
+    ).toBe('🔓 Bronze rank is open: 1,500 chips for 150 a day in income. Buy it with .shop.')
+    const renamed = {
+      ...DEFAULT_SETTINGS,
+      prefix: '!',
+      words: { ...DEFAULT_SETTINGS.words, shop: ['store'] },
+    }
+    expect(
+      forDiscord(
+        'You have no steal attempts left today. Buy one more in the Shop, or wait for 4:00 AM.',
+        renamed,
+      ),
+    ).toBe('You have no steal attempts left today. Buy one more with !store, or wait for 4:00 AM.')
+  })
+
+  it('drops the site’s advice to reload a page', () => {
+    expect(forDiscord('That drop is not there. Reload the chat and try again.')).toBe(
+      'That drop is not there.',
+    )
+    expect(
+      forDiscord(
+        'You are not in this season yet. Reload the page, and if it keeps happening, ask the admin.',
+      ),
+    ).toBe('You are not in this season yet. If it keeps happening, ask the admin.')
+  })
+
+  it('uses them for refusals and for the news', () => {
+    const refusal = new CasinoError(
+      409,
+      'no_drop',
+      'That drop is not there. Reload the chat and try again.',
+    )
+    expect(refusalText(refusal)).toBe('That drop is not there.')
+    const unlock = newsView(
+      [
+        {
+          id: 1,
+          kind: 'news',
+          tone: 'info',
+          body: '🔓 Gold rank is open: 5,000 chips for 400 a day in income. Buy it in the Shop.',
+          createdAt: at(0),
+        },
+      ],
+      NOW,
+    )
+    expect(textOf(card(unlock))).toBe(
+      '🔓 Gold rank is open: 5,000 chips for 400 a day in income. Buy it with .shop.',
     )
   })
 })

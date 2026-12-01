@@ -273,6 +273,56 @@ describe('the shop', () => {
   })
 })
 
+// ---------------------------------------------------------------- double clicks
+
+describe('a double click', () => {
+  /** Two presses of one button before the first is answered, as a double click sends them. */
+  async function twice(who: typeof TYTON, post: Posted, label: string) {
+    const first = channel.click(who, post, post.button(label))
+    const second = channel.click(who, post, post.button(label))
+    await Promise.all([bot.onInteraction(first.interaction), bot.onInteraction(second.interaction)])
+    return [first, second] as const
+  }
+
+  async function ledgerRows(who: typeof TYTON, reason: string): Promise<number> {
+    const [row] = await testDb.query<{ n: number }>(
+      `select count(*)::int as n from ledger where season_id = $1 and user_id = $2 and reason = $3`,
+      [seasonId, await playerId(who), reason],
+    )
+    return row?.n ?? 0
+  }
+
+  it('buys one shield, not two', async () => {
+    const door = await say(CAROL, '.shop')
+    await press(CAROL, door, 'Open my shop')
+    const shop = channel.whispersTo(CAROL).at(-1)!
+    const [first, second] = await twice(CAROL, shop, 'Shield')
+    expect(first.answers).toEqual(['update'])
+    expect(second.answers).toEqual(['deferUpdate'])
+    expect(await ledgerRows(CAROL, 'shield_purchase')).toBe(1)
+    expect(shop.text).toContain('You hold 1 of 2')
+    // A press after the first is answered buys again, as it should.
+    await press(CAROL, shop, 'Shield')
+    expect(await ledgerRows(CAROL, 'shield_purchase')).toBe(2)
+  })
+
+  it('tries one steal, and says nothing twice', async () => {
+    await say(DAVE, '.bal')
+    await say(ERIN, '.bal')
+    await fundWallet(seasonId, await playerId(ERIN), 3000n)
+    const list = await say(DAVE, '.rob')
+    const [first, second] = await twice(DAVE, list, 'Rob Erin')
+    expect(first.answers).toEqual(['update'])
+    expect(second.answers).toEqual(['deferUpdate'])
+    const [row] = await testDb.query<{ n: number }>(
+      `select count(*)::int as n from steals where season_id = $1 and thief_id = $2`,
+      [seasonId, await playerId(DAVE)],
+    )
+    expect(row?.n).toBe(1)
+    expect(channel.whispersTo(DAVE)).toEqual([])
+  })
+})
+
 // ---------------------------------------------------------------- standings
 
 describe('standings', () => {
@@ -603,13 +653,36 @@ describe('the casino’s news in the channel', () => {
     const [message] = told()
     expect(message!.replyTo).toBeNull()
     expect(message!.text).toBe(
-      '🎉 sitey won 900 on blackjack, 2.5x the bet\n-# On the site\n⭐ Alice ranked up to Bronze: 40 a day in income.',
+      '🎉 sitey won 900 on blackjack, 2.5x the bet.\n-# On the site\n⭐ Alice ranked up to Bronze: 40 a day in income.',
     )
     expect(message!.shown.components?.map((c) => c.accent_color)).toEqual([0xf5c542, 0x4f8dff])
 
     await say(BOB, '.bal', news)
     await sleep(30)
     expect(told()).toHaveLength(1)
+  })
+
+  it('lets two members grab a drop at the same moment, and counts both', async () => {
+    const news = makeBot({ newsEveryMs: 0 })
+    // The next drop is set to land, and its time has come.
+    forgetMoments()
+    await casino.call('GET', '/api/discord/news', {
+      member: { id: GINA.id, username: 'gina', displayName: 'Gina' },
+    })
+    await testDb.query(
+      `update economy_drops set appears_at = now() - interval '1 second'
+       where season_id = $1 and posted_at is null`,
+      [seasonId],
+    )
+    forgetMoments()
+    await say(GINA, '.bal', news)
+    await vi.waitFor(() => expect(channel.last.text).toMatch(/^### 💰 Chat drop!/))
+    const drop = channel.last
+    const grabs = [GINA, FRANK].map((who) => channel.click(who, drop, drop.button('Grab')))
+    await Promise.all(grabs.map((grab) => news.onInteraction(grab.interaction)))
+    for (const grab of grabs) expect(grab.answers).toEqual(['update'])
+    expect(drop.text).toMatch(/💰 \*\*(Gina|Frank)\*\* and \*\*(Gina|Frank)\*\* grabbed shares\./)
+    expect(drop.text).toContain('-# 1 share left')
   })
 
   it('asks at most once a minute, and once more when the minute is up', async () => {
