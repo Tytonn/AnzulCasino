@@ -8,7 +8,7 @@
  * Messages and Read Message History in its channel. It never deletes a
  * member's message.
  */
-import { Client, Events, GatewayIntentBits, type TextBasedChannel } from 'discord.js'
+import { ActivityType, Client, Events, GatewayIntentBits, type TextBasedChannel } from 'discord.js'
 
 import type { DiscordHello, TimingSample } from '../shared/features/discord.ts'
 import { CONFIG } from '../shared/config.ts'
@@ -102,6 +102,16 @@ async function checkDiscord(ready: Client<true>): Promise<void> {
   console.info(
     `[discord] playing in #${guildChannel.name} for members with @${role.name} (${role.members.size} cached).`,
   )
+  // Shown under the bot's name in the member list, so a player knows where to start.
+  ready.user.setPresence({
+    activities: [
+      {
+        type: ActivityType.Custom,
+        name: 'Custom Status',
+        state: `.bj 100 in #${guildChannel.name}`,
+      },
+    ],
+  })
 }
 
 client.once(Events.ClientReady, async (ready) => {

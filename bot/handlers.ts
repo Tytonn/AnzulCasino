@@ -13,7 +13,8 @@
  *   Deal again posts the next hand as a new message under it.
  * - A click is answered within Discord's 3 seconds: straight away with the
  *   new table when the casino answers in time, else Discord is told to wait
- *   and the table follows.
+ *   and the table follows. A typed command the casino is slow to answer (a
+ *   database waking up) shows the bot typing until its reply is in.
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -26,6 +27,7 @@ import {
   type Interaction,
   type Message,
   MessageFlags,
+  type MessageReplyOptions,
 } from 'discord.js'
 
 import type { DiscordBalance } from '../shared/features/discord.ts'
@@ -54,6 +56,8 @@ import {
 export const DEFER_AFTER_MS = 1500
 /** How long a hint or a refusal stays before it deletes itself. .help stays three times as long. */
 export const HINT_MS = 20_000
+/** A typed command the casino has not answered by now shows the bot typing. */
+export const TYPING_AFTER_MS = 1000
 
 export interface Deps {
   config: BotConfig
@@ -68,6 +72,8 @@ export interface Deps {
   deferAfterMs?: number
   /** How long a hint stays. */
   hintMs?: number
+  /** How long a typed command waits for the casino before the bot shows it is typing. */
+  typingAfterMs?: number
 }
 
 type Play = PlayResult<BlackjackDetail>
@@ -123,11 +129,11 @@ interface Surface {
   next(payload: Payload): Promise<number>
 }
 
-function replySurface(message: Message): Surface {
+function replySurface(send: (payload: Payload) => Promise<Message>): Surface {
   let sent: Message | null = null
   return {
     async first(payload) {
-      sent = await message.reply({ ...payload, failIfNotExists: false })
+      sent = await send(payload)
       return sent.createdTimestamp
     },
     async next(payload) {
@@ -225,10 +231,33 @@ export function createHandlers(deps: Deps) {
   const pause = deps.pause ?? ((ms: number) => sleep(ms))
   const deferAfterMs = deps.deferAfterMs ?? DEFER_AFTER_MS
   const hintMs = deps.hintMs ?? HINT_MS
+  const typingAfterMs = deps.typingAfterMs ?? TYPING_AFTER_MS
   /** Rounds with a click on its way, so a double click plays one move. */
   const busy = new Set<number>()
   /** Members whose Deal again is on its way, so a double click deals one hand. */
   const dealing = new Set<string>()
+  /** Typed commands still waiting on the casino, by message id: the timer that shows typing. */
+  const typing = new Map<string, ReturnType<typeof setTimeout>>()
+
+  /** Shows the bot typing if the casino is slow to answer this command. */
+  function typeIfSlow(message: Message<true>) {
+    const timer = setTimeout(() => {
+      typing.delete(message.id)
+      message.channel.sendTyping().catch(() => undefined)
+    }, typingAfterMs)
+    typing.set(message.id, timer)
+  }
+
+  function stopTyping(message: Message) {
+    clearTimeout(typing.get(message.id))
+    typing.delete(message.id)
+  }
+
+  /** Answers a typed command. Typing stops first: a reply in the channel ends the wait. */
+  function reply(message: Message, options: MessageReplyOptions): Promise<Message> {
+    stopTyping(message)
+    return message.reply({ ...options, failIfNotExists: false })
+  }
 
   /**
    * Plays out a hand's pictures on a surface, then logs the timing. `again`
@@ -269,7 +298,7 @@ export function createHandlers(deps: Deps) {
   /** A hint or a refusal in public, gone after a while. Never deletes the member's message. */
   async function hint(message: Message, content: string, ms = hintMs): Promise<number> {
     try {
-      const sent = await message.reply({ content, failIfNotExists: false })
+      const sent = await reply(message, { content })
       setTimeout(() => void sent.delete().catch(() => undefined), ms).unref()
       return sent.createdTimestamp
     } catch (error) {
@@ -349,7 +378,8 @@ export function createHandlers(deps: Deps) {
     }
     const trace = new Trace('command', 'bj', message.id)
     try {
-      await deal(replySurface(message), member, args, `dc-${message.id}`, trace)
+      const surface = replySurface((payload) => reply(message, payload))
+      await deal(surface, member, args, `dc-${message.id}`, trace)
     } catch (error) {
       if (!(error instanceof CasinoError)) throw error
       trace.outcome = codeOf(error)
@@ -366,10 +396,10 @@ export function createHandlers(deps: Deps) {
         key: `dc-${message.id}`,
         sink: trace,
       })
-      const sent = await message.reply({
-        ...workView(done.result, done.wallet.balance, member.displayName),
-        failIfNotExists: false,
-      })
+      const sent = await reply(
+        message,
+        workView(done.result, done.wallet.balance, member.displayName),
+      )
       timings.add(trace.sample(sent.createdTimestamp))
     } catch (error) {
       if (!(error instanceof CasinoError)) throw error
@@ -390,7 +420,7 @@ export function createHandlers(deps: Deps) {
         member,
         sink: trace,
       })
-      const sent = await message.reply({ ...balanceView(view), failIfNotExists: false })
+      const sent = await reply(message, balanceView(view))
       timings.add(trace.sample(sent.createdTimestamp))
     } catch (error) {
       if (!(error instanceof CasinoError)) throw error
@@ -411,16 +441,21 @@ export function createHandlers(deps: Deps) {
       return
     }
     const member = memberOf(guildMember)
-    switch (parsed.command) {
-      case 'bj':
-        return blackjackCommand(message, member, parsed.args)
-      case 'work':
-        return workCommand(message, member)
-      case 'bal':
-        return balanceCommand(message, member)
-      case 'help':
-        await hint(message, helpText(PREFIX, deps.minBet), hintMs * 3)
-        return
+    typeIfSlow(message)
+    try {
+      switch (parsed.command) {
+        case 'bj':
+          return await blackjackCommand(message, member, parsed.args)
+        case 'work':
+          return await workCommand(message, member)
+        case 'bal':
+          return await balanceCommand(message, member)
+        case 'help':
+          await hint(message, helpText(PREFIX, deps.minBet), hintMs * 3)
+          return
+      }
+    } finally {
+      stopTyping(message)
     }
   }
 

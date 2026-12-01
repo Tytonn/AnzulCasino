@@ -125,6 +125,8 @@ export function buttonsOf(shown: Shown): any[] {
 export class Channel {
   readonly id: string
   readonly posts: Posted[] = []
+  /** What happened here, in order: a message posted, or the bot showing it is typing. */
+  readonly events: ('post' | 'typing')[] = []
 
   constructor(id: string) {
     this.id = id
@@ -133,6 +135,7 @@ export class Channel {
   post(options: any, onlyFor: string | null = null, replyTo: string | null = null): Posted {
     const posted = new Posted(this, shownFrom(options), onlyFor, replyTo)
     this.posts.push(posted)
+    this.events.push('post')
     return posted
   }
 
@@ -160,6 +163,7 @@ export class Channel {
       id,
       content,
       channelId: this.id,
+      channel: { sendTyping: async () => void this.events.push('typing') },
       author: { id: person.id, username: person.username, bot: options.bot ?? false },
       member,
       inGuild: () => true,

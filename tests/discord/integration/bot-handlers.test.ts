@@ -297,6 +297,26 @@ describe('a hand of blackjack', () => {
   })
 })
 
+describe('a slow casino on a typed command', () => {
+  it('shows the bot typing until the reply is in', async () => {
+    const typist = createHandlers({ ...deps, pause: async () => undefined, typingAfterMs: 5 })
+    slow.set('/api/discord/balance', 60)
+    await typist.onMessage(channel.type(TYTON, '.bal'))
+    expect(channel.events).toEqual(['typing', 'post'])
+    expect(channel.last.text).toContain('**Tyton** has')
+  })
+
+  it('never shows typing after the reply, while a hand’s pictures play out', async () => {
+    // The typing timer outlasts a quick deal, and the pictures outlast the timer.
+    const typist = createHandlers({ ...deps, pause: () => sleep(250), typingAfterMs: 150 })
+    stack('As', '9h', 'Kd', '7c')
+    await typist.onMessage(channel.type(TYTON, '.bj 50'))
+    // Typing may come before the reply if the deal was slow, never after it.
+    expect(channel.events.slice(channel.events.indexOf('post'))).toEqual(['post'])
+    expect(channel.last.text).toContain('**Blackjack.**')
+  })
+})
+
 describe('who the bot answers', () => {
   it('ignores members without the role, other channels and other bots', async () => {
     await bot.onMessage(channel.type(STRANGER, '.bj 100'))
