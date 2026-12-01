@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { type ApiClient, apiClient } from '../../helpers/api.ts'
@@ -286,6 +288,9 @@ describe('access and limits', () => {
 
   it('rate-limits each player per endpoint', async () => {
     const client = await newPlayer('Spammer')
+    // The limit counts in fixed one-minute windows: start in a fresh one, so all 121 requests land in it.
+    const left = 60_000 - (Date.now() % 60_000)
+    if (left < 5_000) await sleep(left + 50)
     let last = 0
     for (let i = 0; i < 121; i++) last = (await client.get('/api/time')).status
     expect(last).toBe(429)
