@@ -38,7 +38,8 @@ export default defineConfig([
   },
   {
     // Server code decides outcomes, so it must never use Math.random (rule 6).
-    files: ['server/**/*.ts', 'netlify/**/*.ts', 'shared/**/*.ts', 'db/**/*.ts'],
+    // The Discord bot decides nothing, and keeps to the same rule.
+    files: ['server/**/*.ts', 'netlify/**/*.ts', 'shared/**/*.ts', 'db/**/*.ts', 'bot/**/*.ts'],
     languageOptions: { globals: globals.node },
     rules: {
       'no-restricted-properties': [

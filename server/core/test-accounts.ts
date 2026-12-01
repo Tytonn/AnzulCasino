@@ -28,7 +28,7 @@ import { seasonPhase } from '../../shared/seasons.ts'
 import { TEST_ACCOUNTS, TEST_BALANCE, TEST_PASSWORD } from '../../shared/test-accounts.ts'
 import { loadConfig } from '../lib/config.ts'
 import { db, dbNow, type Tx } from '../lib/db.ts'
-import type { DeployInfo } from '../lib/deploy.ts'
+import { type DeployInfo, usesCopyDatabase } from '../lib/deploy.ts'
 import { type Outgoing, publish, walletEvents } from '../lib/live.ts'
 import { hashPassword } from '../lib/passwords.ts'
 import {
@@ -41,16 +41,13 @@ import {
 } from '../lib/seasons.ts'
 import { credit, lockWallet } from '../lib/wallet.ts'
 
-/** Deploy contexts whose database is a copy, never the live one. */
-const COPY_CONTEXTS = new Set(['deploy-preview', 'branch-deploy', 'dev'])
-
 /**
  * Whether the test accounts work on this deploy. Off unless Netlify says it
  * is a deploy preview, a branch deploy or local development, and never on the
  * published deploy, so the live site cannot have them whatever else is true.
  */
 export function testAccountsOn(deploy: DeployInfo | null | undefined): boolean {
-  return !!deploy && COPY_CONTEXTS.has(deploy.context) && deploy.published !== true
+  return usesCopyDatabase(deploy)
 }
 
 const USERNAMES: string[] = TEST_ACCOUNTS.map((a) => a.username)
@@ -137,9 +134,10 @@ export async function refillTestAccounts(actorId: string): Promise<void> {
  * A test season like the local seed's: from this morning's 4 AM Central reset
  * for 30 days, but never overlapping another season. It starts after the
  * last one that ended and stops where the next scheduled one begins. Null
- * when there is no room (the next season starts this very moment).
+ * when there is no room (the next season starts this very moment). The
+ * Discord bot's players get one the same way on a preview without a season.
  */
-async function createTestSeason(tx: Tx, actorId: string): Promise<Season | null> {
+export async function createTestSeason(tx: Tx, actorId: string): Promise<Season | null> {
   const now = await dbNow(tx)
   const today = gameDay(now)
   const [ended] = await tx

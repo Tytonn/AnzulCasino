@@ -21,3 +21,17 @@ export interface DeployInfo {
 export function isUnpublishedProduction(deploy: DeployInfo | null | undefined): boolean {
   return deploy?.context === 'production' && deploy.published === false
 }
+
+/** Deploy contexts whose database is a copy, never the live one. */
+const COPY_CONTEXTS = new Set(['deploy-preview', 'branch-deploy', 'dev'])
+
+/**
+ * Whether this deploy's database is a copy: a deploy preview or a branch
+ * deploy (each gets its own copy of the database) or local development. False
+ * unless Netlify says so, and never on the published deploy, so the live site
+ * is never one whatever else is true. The test accounts and the Discord bot's
+ * signed requests work only here.
+ */
+export function usesCopyDatabase(deploy: DeployInfo | null | undefined): boolean {
+  return !!deploy && COPY_CONTEXTS.has(deploy.context) && deploy.published !== true
+}

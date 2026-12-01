@@ -65,9 +65,16 @@ export const users = pgTable(
     soundMuted: boolean('sound_muted').notNull().default(false),
     createdAt: ts('created_at').notNull().defaultNow(),
     disabledAt: ts('disabled_at'),
+    /**
+     * The player's Discord user id, for the Discord bot (Tyton, Dec 1, 2026).
+     * Null for a player who has never used it. A player the bot created has
+     * no password and signs in only through Discord.
+     */
+    discordId: text('discord_id'),
   },
   (t) => [
     uniqueIndex('users_username_lower_key').on(sql`lower(${t.username})`),
+    uniqueIndex('users_discord_id_key').on(t.discordId),
     check('users_role_check', oneOf(t.role, ROLES)),
     check('users_sound_volume_check', sql`${t.soundVolume} between 0 and 100`),
   ],
