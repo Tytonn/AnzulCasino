@@ -1,12 +1,12 @@
-# Discord bot (prototype)
+# Discord bot
 
-Branch `claude/project-thread-5vh6kh`. Owns the name `discord`: `bot/`, `server/features/discord/`, `db/schema/discord.ts`, `tests/discord/`, `scripts/discord/`.
+Branch `claude/project-thread-5vh6kh`. Owns the name `discord`: `bot/`, `server/features/discord/`, `db/schema/discord.ts`, `tests/discord/`, `scripts/discord/`, `netlify/functions/discord-api.ts` and `shared/features/discord.ts`.
 
 Last updated: 2026-12-01 by the Discord bot thread.
 
 ## Status
 
-Step 1 of the plan "Moving play into a Discord bot" (Claude Doc, Nov 22, 2026), approved by Tyton on Dec 1, 2026 for step 1 only: a one-night prototype of blackjack, work and balance in Discord, against a deploy preview. Built and tested locally and on the preview; up for review as a draft pull request. **Not to be merged or built further until Tyton reports back from the test night.**
+Step 1 of the plan "Moving play into a Discord bot" (Claude Doc, Nov 22, 2026). Tyton approved a one-night prototype of blackjack, work and balance on Dec 1, 2026, then the whole bot the same night ("Just go ahead and start working on the bot"), under the same rules: one channel, one role, no deleting members' messages and no Manage Messages, timing logs, and never production. Every game and money command the site has now plays in the channel, against PR #23's deploy preview. **PR #23 stays open until after the test night: closing it deletes the preview's database.**
 
 ## Done
 
@@ -40,17 +40,36 @@ Measured on the preview, then fixed in this lane (`bot/README.md`, Speed):
 - **Deal again** deals while Discord takes the old hand's button away; typing shows if the casino is slow; if Discord gave up on the click, the dealt hand still goes up as a reply. The dealer's pictures are paced from each send, so Discord's edit time comes out of the pause.
 - **The reveal keeps its secret.** While the dealer's cards turn, the footer shows the balance as the bet left it; a win's payout shows only with the result. A big bet's hole card turns slowly only while a hand still waits on it, as on the site, so a bust is not held for 1.3 s.
 
+### The whole bot (overnight, Dec 1, 2026)
+
+Every command in `bot/README.md`, In the channel. Each feature is its own file in `bot/` on a shared kit (`bot/kit.ts`); `bot/handlers.ts` only gates and routes.
+
+- **Roulette** (`roulette.ts`): one card a round, updated with every bet; quick-bet buttons open a small form (Discord modals); the bot keeps the round's clock and asks the casino to draw at the close, in the name of the round's latest bettor, then the ball rolls on the card and the results show, winners first. The casino settles a round left behind on its next request, so a restart never strands one. A card far up the channel goes up again under the next bet.
+- **Coin flip** (`coinflip.ts`): the coin goes up before the casino answers; buttons flip again at the same bet; a tally of the message's flips.
+- **Income, collect, the vault** (`economy.ts`, `heist.ts`): posted for everyone, as on the site, with cooldowns counted down live by Discord's own timestamps.
+- **Steals** (`heist.ts`): `.rob @player`, and `.rob` alone lists targets with what a steal would take, using the site's own `checkTarget`, with a Rob button each.
+- **The shop** (`shop.ts`): private to its member (shield charges are secret, spec: Steal, shields and vault), so `.shop` posts a door and the shop opens as an ephemeral message.
+- **Standings** (`standings.ts`, `players.ts`): `.bal` for anyone by mention or name, `.lb` with medals and the member's place.
+- **News and drops** (`news.ts`, `server/features/discord/news.ts`): after a call the casino answered, at most once a minute, the bot asks for the site's news of the last 15 minutes and posts it; a chat drop is a card with a Grab button. The first ask returns only open drops, so a restart reposts nothing.
+- **Settings from the casino** (`GET /api/discord/hello`, refreshed every 10 minutes after a call): command words and prefix, the minimum bet, the second income command's name, and the steal, shield and rank numbers.
+- **Emojis** (`emojis.ts`): 3 coin faces and 37 roulette balls drawn by `scripts/discord/game-emojis.ts` from the site's coin flip and roulette colors and icons (`bot/assets/coins`, `bot/assets/pockets`), uploaded with the 53 cards as the app's own emojis; text stands in until they are up.
+- **Casino routes for the bot:** the games' own routes the bot plays are served under `/api/discord/<lane>/...` (18 of them, `BOT_PLAYS`), plus `GET /api/discord/players` (the leaderboard with Discord ids), `GET /api/discord/shop` (wallet, rank and shields in one call) and `GET /api/discord/news`. Season moments (advancing the season, rank unlocks, landing a drop) ride on these requests as they do on the site's.
+- **Smaller things:** concurrent first commands from one member share one join; button labels and long lists are capped to Discord's limits; names are escaped everywhere.
+
 ### Tests
 
 - `tests/discord/integration/bot-api.test.ts`, `join-season.test.ts`: signing, joining, the live site refusing, rate limits, the timing summary.
 - `tests/discord/integration/bot-handlers.test.ts`: whole hands through a stand-in Discord (`fake-discord.ts`, which holds the bot to Discord's rules for answering a click) against the real API and database: the role and channel gate, the click flow, Deal again, a double click, a stale click, a hand played on the site, a slow casino (typing for a command, a deferred click), work, balance, hints, and the timing log reaching the casino.
-- `tests/discord/unit/`: the views (every message also passes discord.js's own component checks), command parsing, the API client (and its connections staying open), the timing log, settings, sign-in problems, the card emojis, and the warm-up never asking for the database.
+- `tests/discord/integration/bot-features.test.ts`: every other command, button and form through the stand-in Discord against the real API and database: income and cooldowns, collect, the vault, steals by list, button and mention, the shop's door and purchases, `.bal` and `.lb`, coin flips, a roulette round from first bet to drawn card, help, drops grabbed to the last share, site news posted once, news asked at most once a minute, and a renamed command.
+- `tests/discord/unit/`: the views (every card passes discord.js's own component checks and Discord's limits for one message, `features.test.ts`), command parsing, the API client (and its connections staying open), the timing log, settings, sign-in problems, the emojis, and the warm-up never asking for the database.
 - `tests/discord/integration/bundle.test.ts`: bundles the function as Netlify gets it, checks it imports only Node's own modules and keeps its config with `nodeBundler: 'none'`, and plays a hand through it against the real database.
 
 ## Not done
 
-- The full bot (every game, slash commands, the site as companion). Waits for Tyton's report from the test night.
 - The test night itself, and the timing report: typical and slowest times, and any slow first command after the database slept. Read `GET /api/discord/timings?since=<start of the night>` on the preview, signed in as `test`.
+- Slash commands, and signing in to the site with Discord (a member's player has no password). Both wait for Tyton's report from the test night.
+- Live news without a command: the bot does not hold an Ably connection, so news reaches the channel only after someone plays. An Ably subscription would post it at once without waking the database; it is a small addition if Tyton wants it.
+- Crash, mines, plinko, slots, Russian roulette and the race: the casino has no such games yet, so the bot says they are not open.
 
 ## Decisions
 
@@ -63,6 +82,13 @@ Measured on the preview, then fixed in this lane (`bot/README.md`, Speed):
 - The bundle runs only when `NETLIFY=true` and `NETLIFY_LOCAL` is unset, so local builds, CI and `npm run dev` never touch `netlify/functions/`. If the `postbuild` is ever removed while Netlify keeps an old checkout, clear the build cache once so no stale `discord-api.mjs` is left beside the `.ts`.
 - The warm-up uses a 404 rather than a new endpoint, so every endpoint still requires a session and a rate limit (rule 10); a test holds it to never asking for the database.
 - No early database wake on typing: it would cost about 5 awake minutes each time someone typed without playing.
+- The whole bot (Dec 1, 2026, overnight, while Tyton was away and asked for no questions):
+  - The shop is shown only to its member, because shield charges are secret on the site too.
+  - Roulette's quick bets ask the amount in a Discord form rather than fixed amounts, so a bet is never one the member did not choose.
+  - News is asked for after calls rather than pushed, so the database never wakes for it and no scheduled job runs; the cost is that a quiet channel hears nothing until someone plays.
+  - The steal list uses the site's own `checkTarget` with the casino's numbers, so it never offers a steal the casino would refuse.
+  - No reactions anywhere: the bot has no Add Reactions permission, and the permissions stay at 68608.
+  - The bot never changes settings: `.admin` points to the site's admin panel.
 
 ### For the foundation (not done here)
 
@@ -70,4 +96,4 @@ Measured on the preview, then fixed in this lane (`bot/README.md`, Speed):
 
 ## Open questions
 
-- None blocking. After the test night: whether Discord felt fast enough, and whether to build the full bot.
+- None blocking. After the test night: whether Discord felt fast enough, whether to push news live through Ably, and whether to add slash commands and Discord sign-in on the site.

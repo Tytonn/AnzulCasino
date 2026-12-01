@@ -1,24 +1,48 @@
-# The Discord bot (prototype)
+# The Discord bot
 
-A one-night prototype (Tyton, Dec 1, 2026): blackjack, work and balance in one Discord channel, played against a deploy preview's casino. The site stays the companion. The full bot waits until Tyton reports back from the test night.
+Every game and money command the casino has, in one Discord channel, played against a deploy preview's casino. Tyton approved a one-night prototype on Dec 1, 2026 (blackjack, work and balance), then the whole bot the same night, on the same terms: one channel, one role, no deleting members' messages, timing logs, and never production. The site stays the companion.
 
-The bot decides nothing. It is one more client of the casino's API: every chip, card and cooldown is decided by the deploy preview's functions, exactly as for a player on the site. The bot reads commands and clicks, calls the API for the member, and draws the answer.
+The bot decides nothing. It is one more client of the casino's API: every chip, card, number and cooldown is decided by the deploy preview's functions, exactly as for a player on the site. The bot reads commands and clicks, calls the API for the member, and draws the answer.
 
 ## In the channel
 
+Bets can be `50`, `2.5k`, `half` or `all`, from the casino's minimum bet.
+
 | Typed | What happens |
 | --- | --- |
-| `.bj 100` (or `.blackjack`; bets can be `half`, `all`, `2.5k`) | Deals a hand as a reply, with Hit, Stand, Double and Split buttons. Each click edits the same message. A finished hand turns the dealer's cards one picture at a time, then shows the result and **Deal again**, which posts the next hand under it |
-| `.work` (or `.w`) | Pays a few chips, retold about the member ("**Tyton** parked cars for the high rollers. **+4**"), with when work is ready again |
-| `.bal` (or `.balance`) | The member's chips, vault, rank, place and the season's end |
-| `.help` | The commands |
+| `.bj 100` (or `.blackjack`) | Deals a hand as a reply, with Hit, Stand, Double and Split buttons. Each click edits the same message. A finished hand turns the dealer's cards one picture at a time, then shows the result and **Deal again**, which posts the next hand under it |
+| `.rl 50 red` (or `.roulette`; several bets: `.rl 50 red, 25 17`) | Joins the open roulette round, or opens one, and its card goes up under the bet. Every bet after it joins the round, moves its close back a little and updates the card. The card's **Red**, **Black**, **Odd** and **Even** buttons ask how much in a small form, and **Other bet** takes anything `.rl` takes. At the close the ball rolls on the card, then the number shows with everyone's result, winners first. Players on the site bet on the same round. A card more than 4 messages up the channel goes up again under the next bet |
+| `.cf 50 heads` (or `.flip`, `.coinflip`; `.cf t 50` works too) | The coin goes up at once and lands on the casino's answer. Its **Heads** and **Tails** buttons flip again at the same bet, and the message keeps a tally of its flips. With no side named it calls the side the member called last |
+| `.work` (or `.w`), `.slut`, `.crime` | Income, posted for everyone as on the site: what the member did, what it paid or cost, and when it is ready again. A big crime gets a **Big score** heading. The second command's name is the casino's `hustle_name` setting |
+| `.collect` | The rank's income and the daily streak bonus |
+| `.dep 500`, `.with 500` (or `.deposit`, `.withdraw`) | Moves chips into the vault, safe from steals, or back out. One move a game day |
+| `.rob @alice` (or `.rob alice`, `.steal`) | Tries to steal from a player, and posts how it went for everyone |
+| `.rob` alone | Lists everyone the member could rob, with what a steal would take or why not (tried today, immune, too poor, hit today's cap, empty wallet), worked out as the site's target list does, and a **Rob** button for each target |
+| `.shop` (or `.store`) | Posts a button that opens the member's shop, shown to them alone: a shield charge, the day's extra steal attempt and the next rank, priced from their wallet, with each button off and the reason shown when it cannot be bought. A purchase answers on the shop itself |
+| `.bal` (or `.balance`) | The member's chips, vault, rank, place and the season's end. `.bal @alice` or `.bal alice` shows someone else's |
+| `.lb` (or `.leaderboard`, `.top`) | The season's top ten by net worth, and where the member stands |
+| `.help` (or `.commands`) | Every command, in the casino's own words for them |
+| `.admin` | Points to the admin panel on the site; the bot never changes the casino's settings |
+| `.crash`, `.mines`, `.plinko`, `.slots`, `.rr`, `.race` | Says the game is not open yet |
 
 - The bot answers only in one channel, and only members with one role. Everyone else is ignored, and their clicks do nothing.
-- Typed commands are never deleted, and the bot never asks for Manage Messages. Hands, work and balance replies stay. Hints (a typo, a missing bet, a cooldown, a refusal) delete themselves after 20 seconds; `.help` after a minute. A click on someone else's hand answers only the member who clicked. A click on a hand that moved on (played on the site, or stood by the table while idle) shows on the message how it ended; a hand long over answers only the member who clicked.
-- Nobody is pinged, not even by a reply.
+- Typed commands are never deleted, and the bot never asks for Manage Messages. Games, income, steals, vault moves, balances and the leaderboard stay. Hints (a typo, a missing bet, a cooldown, a refusal) delete themselves after 20 seconds; `.help` after a minute. A click on someone else's hand, coin, steal list or shop door answers only the member who clicked. A click on a hand that moved on (played on the site, or stood by the table while idle) shows on the message how it ended.
+- Nobody is pinged, not even by a reply or a mention in a name.
 - When the casino is slow to answer a typed command or a **Deal again** (a database waking up), the bot shows it is typing until the answer is in: after a second, or at once after five quiet minutes. A slow click shows Discord's own loading state.
 - The bot's status, under its name in the member list, says where to play: `.bj 100 in #casino`.
 - A member's first command makes their player on the preview, with the season's starting chips and no password (they cannot sign in to the site with it). If the preview has no season yet, the first command starts a test season, like the test accounts do.
+
+## News in the channel
+
+After a command or a click the casino answered, the bot asks the casino for its news (`GET /api/discord/news`), at most once a minute, so the database is awake for it anyway: news never wakes it, and a channel nobody plays in gets none. Each post is from the last 15 minutes, and the bot posts the newest 5 at most, in one message, each in its own color.
+
+- **Chat drops** go up as a card with a **Grab** button. Anyone with the role can grab a share; the card names who did, counts grabs on the site too, and closes when the shares are gone, a newer drop lands or the season ends.
+- **The site's news:** rank unlocks and rank-ups, the season's last day, and steals, big wins and big crimes by players on the site. A Discord player's own steal, round or income is not repeated: the bot already posted it.
+- On start the bot asks for open drops only, so a restart never posts old news again.
+
+## The casino's settings
+
+The bot reads the casino's settings (`GET /api/discord/hello`) when it starts and again at most every 10 minutes, after a command: each command's words and the prefix (an admin's rename on the site renames the command in Discord, and `.help` shows the new words), the minimum bet, the second income command's name, and the steal, shield and rank numbers its cards show. The casino still decides every amount; the bot only names them.
 
 ## Settings
 
@@ -39,7 +63,7 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 - **Gateway intents:** Guilds, Guild Messages, Guild Message Typing and **Message Content**. Only Message Content is switched on in the developer portal (Bot > Privileged Gateway Intents); a small private bot like this one needs no approval for it. Guild Message Typing tells the bot a member is typing, so it can start the casino's function before the command arrives (see Speed).
 - **Permissions:** View Channel, Send Messages and Read Message History in the bot's channel, and nothing else: `68608`. The invite link is `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot&permissions=68608`.
 - **Public Bot** off, so only Tyton can add it to a server.
-- **Card emojis** are the app's own emojis (an app may own 2,000; they need no Use External Emojis permission). On start the bot uploads whichever of the 53 pictures in `assets/cards/` are missing, once per app. Until they are there, cards show as text, such as `A♠`.
+- **Emojis** are the app's own (an app may own 2,000; they need no Use External Emojis permission): 53 cards, 3 coin faces and 37 roulette balls, 93 in all. On start the bot uploads whichever of the pictures in `assets/` are missing, once per app, and replaces any drawn by an older version of its art. Until they are there, they show as text: `A♠` for a card, 👑 and ⭐ for the coin, `🔴 17` for a ball. The cards are drawn from the site's card art by `scripts/discord/card-emojis.ts`; the coins and balls from the site's coin flip and roulette colors and icons by `scripts/discord/game-emojis.ts`.
 
 ## Running it
 
@@ -50,7 +74,7 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 [casino] connected to https://deploy-preview-23--playanzul.netlify.app (deploy-preview): Test season, ending ...
 [discord] signed in as Anzul Casino#1234.
 [discord] playing in #casino for members with @Players (5 cached).
-[cards] 53 of 53 card emojis ready, 53 uploaded now.
+[emojis] 93 of 93 emojis ready, 93 uploaded now.
 ```
 
 When something is set up wrong, the log says what to fix, in the same words as the setting or the portal:
@@ -109,12 +133,22 @@ Each line goes to the bot's log (`[timing] command bj ok · 812 ms (...)`) and, 
 | File | What |
 | --- | --- |
 | `main.ts` | Starts the bot: settings, checks, Discord events, shutdown |
-| `handlers.ts` | Commands and clicks: the channel and role gate, the hand's pictures, deferring a slow click |
-| `views.ts` | What the bot posts, as Components V2 messages |
-| `commands.ts` | Reading `.bj 100` and suggesting a fix for a typo |
+| `handlers.ts` | The channel and role gate, then each command and click to its feature; the casino's settings and news after each call |
+| `kit.ts` | What every feature shares: answering a command, a click and its deferral, hints that delete themselves, timers |
+| `blackjack.ts`, `views.ts` | Blackjack, and its table as pictures |
+| `roulette.ts` | The roulette round's card, its quick bets and forms, and its clock |
+| `coinflip.ts` | The coin flip and its buttons |
+| `economy.ts` | Work, the second income command, crime and collect |
+| `heist.ts` | Steals, the list of who can be robbed, and the vault |
+| `shop.ts` | The shop, shown to its member alone |
+| `standings.ts`, `players.ts` | `.bal` and `.lb`, and finding a player a member names |
+| `news.ts` | The casino's news and chat drops in the channel |
+| `help.ts` | `.help` and `.admin` |
+| `ui.ts` | The building blocks of every card: colors, text, buttons |
+| `commands.ts` | Reading `.bj 100`, the casino's words for each command, and suggesting a fix for a typo |
 | `casino.ts` | The signed API client: joins new members, retries once, times each call, keeps connections open and warms the function |
 | `timing.ts` | The timing log |
-| `cards.ts`, `assets/cards/` | The card emojis, drawn by `scripts/discord/card-emojis.ts` from the site's card art |
+| `emojis.ts`, `cards.ts`, `assets/` | The bot's emojis: cards, coins and roulette balls |
 | `config.ts` | The settings |
 
-The casino's side is `server/features/discord/`, `server/lib/bot.ts` and `netlify/functions/discord-api.ts`, bundled on Netlify by `scripts/discord/bundle-function.ts`. Tests are in `tests/discord/`; `bot-handlers.test.ts` plays whole hands through a stand-in Discord against the real API and database, and `bundle.test.ts` plays one through the bundled function.
+The casino's side is `server/features/discord/`, `server/lib/bot.ts` and `netlify/functions/discord-api.ts`, bundled on Netlify by `scripts/discord/bundle-function.ts`. Tests are in `tests/discord/`: `bot-handlers.test.ts` plays whole hands through a stand-in Discord against the real API and database, `bot-features.test.ts` does the same for every other command, button, form and the news, `features.test.ts` checks every card against Discord's limits, and `bundle.test.ts` plays a hand through the bundled function.
