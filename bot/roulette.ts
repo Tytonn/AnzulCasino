@@ -13,7 +13,14 @@
  * settles a round left behind on its next request, so a restart of the bot
  * never strands one.
  */
-import { ButtonStyle, ComponentType, type Message, MessageFlags, TextInputStyle } from 'discord.js'
+import {
+  type APIContainerComponent,
+  ButtonStyle,
+  ComponentType,
+  type Message,
+  MessageFlags,
+  TextInputStyle,
+} from 'discord.js'
 
 import { formatChips } from '../shared/chips.ts'
 import {
@@ -43,6 +50,7 @@ import {
   row,
   signed,
   text,
+  withoutButtons,
 } from './ui.ts'
 
 /** The pockets' colors on the site (src/theme/games/roulette.css); black lifted to show on Discord. */
@@ -273,6 +281,26 @@ export function roulette(kit: Kit): Feature {
     }
   }
 
+  /** The spin the bot follows for a round, made the first time it hears of it. */
+  function track(table: RouletteTable, member: Member): Spin {
+    const known = spins.get(table.id)
+    if (known) return known
+    const spin: Spin = {
+      id: table.id,
+      table,
+      card: null,
+      cardId: null,
+      after: 0,
+      timer: null,
+      settler: member,
+      settling: false,
+      over: false,
+      asks: 0,
+    }
+    remember(spin)
+    return spin
+  }
+
   /** The newer of two views of a spin. */
   function newer(a: RouletteTable, b: RouletteTable): RouletteTable {
     return b.version >= a.version ? b : a
@@ -355,22 +383,7 @@ export function roulette(kit: Kit): Feature {
         void settle(old)
       }
     }
-    let spin = spins.get(answer.table.id)
-    if (!spin) {
-      spin = {
-        id: answer.table.id,
-        table: answer.table,
-        card: null,
-        cardId: null,
-        after: 0,
-        timer: null,
-        settler: member,
-        settling: false,
-        over: false,
-        asks: 0,
-      }
-      remember(spin)
-    }
+    const spin = track(answer.table, member)
     spin.table = newer(spin.table, answer.table)
     spin.settler = member
     if (!spin.over) schedule(spin)
@@ -478,6 +491,15 @@ export function roulette(kit: Kit): Feature {
           await interaction.deferUpdate()
           try {
             const answer = await bet(member, read.bets, `dc-${interaction.id}`, trace)
+            const card = interaction.message
+            const known = spins.has(spinId)
+            if (!known && answer.table.id === spinId && card) {
+              // The bot restarted since this card went up, and its round is still
+              // open: the card is the round's again, and the bot keeps its clock.
+              const adopted = track(answer.table, member)
+              adopted.card = Promise.resolve(card)
+              adopted.cardId = card.id
+            }
             const spin = spins.get(answer.table.id)
             if (spin && spin.id === spinId && spin.card) {
               spin.table = newer(spin.table, answer.table)
@@ -488,8 +510,17 @@ export function roulette(kit: Kit): Feature {
               return
             }
             // The round on the card had closed: the bet opened the next one.
-            const card = interaction.message
             if (!card) throw new Error('A bet from a form with no card')
+            if (!known) {
+              // A card from before a restart, for a round the casino has since
+              // drawn: its buttons go, so nobody bets on it again.
+              const before = card.components
+                .map((component) => component.toJSON())
+                .filter(
+                  (json): json is APIContainerComponent => json.type === ComponentType.Container,
+                )
+              void card.edit(withoutButtons(before)).catch(() => undefined)
+            }
             timings.add(trace.sample(await afterBet(answer, member, card)))
           } catch (error) {
             if (!(error instanceof CasinoError)) throw error

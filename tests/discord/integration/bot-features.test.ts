@@ -411,6 +411,42 @@ describe('roulette', () => {
     expect(channel.visible.filter((p) => p.text.includes('Roulette ·'))).toEqual([moved])
   })
 
+  it('picks its card back up after a restart, and turns off one whose round was drawn', async () => {
+    await testDb.query(
+      `update shared_rounds set closes_at = now() - interval '1 second' where settled_at is null`,
+    )
+    const card = await say(GINA, '.rl 40 red')
+    const spin = spinOf(card)
+
+    // The bot restarts while the round is open: the new one has never seen the card.
+    timers = new Timers()
+    const restarted = makeBot()
+    const red = await press(DAVE, card, 'Red', restarted)
+    expect(red.modal.custom_id).toBe(`rlm:${spin}:red`)
+    const sent = channel.submit(red, { bet: '30' })
+    await restarted.onInteraction(sent.interaction)
+    expect(card.text).toContain('**Gina** 40 on Red\n**Dave** 30 on Red')
+    expect(channel.visible.filter((p) => p.text.includes('Roulette ·'))).toEqual([card])
+    // It keeps the round's clock again.
+    expect(timers.waiting).toBe(1)
+
+    // The round is drawn while the bot is down again; a bet from its card opens the next round.
+    await testDb.query(
+      `update shared_rounds set closes_at = now() - interval '1 second' where id = $1`,
+      [spin],
+    )
+    timers = new Timers()
+    const again = makeBot()
+    const black = await press(ERIN, card, 'Black', again)
+    await again.onInteraction(channel.submit(black, { bet: '25' }).interaction)
+    expect(card.buttons).toEqual([])
+    const next = channel.visible.filter((p) => p.text.includes('Roulette ·')).at(-1)!
+    expect(next).not.toBe(card)
+    expect(spinOf(next)).not.toBe(spin)
+    expect(next.text).toContain('**Erin** 25 on Black')
+    expect(next.replyTo).toBe(card.id)
+  })
+
   it('explains a bet it cannot read', async () => {
     expect((await say(FRANK, '.rl')).text).toBe(
       'Type a bet and a place after .rl, like .rl 50 red.',
