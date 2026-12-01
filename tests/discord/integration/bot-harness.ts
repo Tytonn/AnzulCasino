@@ -17,6 +17,8 @@ import type { Person } from './fake-discord.ts'
 export function fakeCasino(secret: string) {
   /** Every call the bot made, as "METHOD /path". */
   const calls: string[] = []
+  /** Every call the casino has answered, the same way. */
+  const answered: string[] = []
   /** Paths the casino answers slowly, in milliseconds. */
   const slow = new Map<string, number>()
   /** Work the casino left running after answering, such as live publishes. */
@@ -35,11 +37,14 @@ export function fakeCasino(secret: string) {
       deploy: PREVIEW,
       waitUntil: (promise: Promise<unknown>) => void pending.push(promise),
     } as unknown as Context
-    return discordApi(request, context)
+    const response = await discordApi(request, context)
+    answered.push(`${request.method} ${pathname}`)
+    return response
   }) as typeof fetch
 
   return {
     calls,
+    answered,
     slow,
     pending,
     casino: new Casino({ url: 'https://casino.test', secret, fetcher }),

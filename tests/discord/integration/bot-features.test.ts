@@ -46,7 +46,7 @@ const ERIN = member('466666666666666666', 'Erin')
 const FRANK = member('488888888888888888', 'Frank')
 const GINA = member('411111111111111111', 'Gina')
 
-const { calls, pending, casino } = fakeCasino(SECRET)
+const { calls, answered, pending, casino } = fakeCasino(SECRET)
 const timings = new TimingLog(async () => undefined, 60_000)
 const config: BotConfig = {
   token: 'not-used-here',
@@ -416,7 +416,6 @@ describe('roulette', () => {
       `update shared_rounds set closes_at = now() - interval '1 second' where settled_at is null`,
     )
     const card = await say(TYTON, '.rl 25 red')
-    const spin = spinOf(card)
     // Discord holds the next edit a while, as when the channel's edit limit is reached.
     const edit = card.edit.bind(card)
     let release = () => undefined as void
@@ -429,22 +428,27 @@ describe('roulette', () => {
     }
     const first = bot.onMessage(channel.type(ALICE, '.rl 25 black'))
     await vi.waitFor(() => expect(edits).toBe(1))
+    const bets = () => answered.filter((call) => call.endsWith('/roulette/bet')).length
+    const before = bets()
     const rush = [BOB, CAROL, DAVE].map((who) => bot.onMessage(channel.type(who, '.rl 25 odd')))
-    await vi.waitFor(async () => {
-      const [row] = await testDb.query<{ n: number }>(
-        `select count(*)::int as n from game_rounds where shared_round_id = $1`,
-        [spin],
-      )
-      expect(row?.n).toBe(5)
-    })
-    await sleep(100)
+    // Every bet of the rush is in, and the bot has its answers, while the first edit still waits.
+    await vi.waitFor(() => expect(bets()).toBe(before + 3))
+    await sleep(50)
     release()
     await Promise.all([first, ...rush])
-    // The held edit, then one more with every bet that came in while it waited.
+    // The held edit, then one more with every bet that came in while it waited
+    // (the rush's bets reach the casino in any order).
     expect(edits).toBe(2)
-    expect(card.text).toContain(
-      '**Tyton** 25 on Red\n**Alice** 25 on Black\n**Bob** 25 on Odd\n**Carol** 25 on Odd\n**Dave** 25 on Odd',
-    )
+    const lines = card.text.split('\n')
+    for (const line of [
+      '**Tyton** 25 on Red',
+      '**Alice** 25 on Black',
+      '**Bob** 25 on Odd',
+      '**Carol** 25 on Odd',
+      '**Dave** 25 on Odd',
+    ]) {
+      expect(lines).toContain(line)
+    }
     expect(card.text).toContain('-# 125 on the table · 5 players')
   })
 

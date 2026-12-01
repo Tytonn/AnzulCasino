@@ -54,7 +54,7 @@ Every command in `bot/README.md`, In the channel. Each feature is its own file i
 - **Settings from the casino** (`GET /api/discord/hello`, refreshed every 10 minutes after a call): command words and prefix, the minimum bet, the second income command's name, and the steal, shield and rank numbers.
 - **Emojis** (`emojis.ts`): 3 coin faces and 37 roulette balls drawn by `scripts/discord/game-emojis.ts` from the site's coin flip and roulette colors and icons (`bot/assets/coins`, `bot/assets/pockets`), uploaded with the 53 cards as the app's own emojis; text stands in until they are up.
 - **Casino routes for the bot:** the games' own routes the bot plays are served under `/api/discord/<lane>/...` (18 of them, `BOT_PLAYS`), plus `GET /api/discord/players` (the leaderboard with Discord ids), `GET /api/discord/shop` (wallet, rank and shields in one call) and `GET /api/discord/news`. Season moments (advancing the season, rank unlocks, landing a drop) ride on these requests as they do on the site's.
-- **Smaller things:** concurrent first commands from one member share one join; button labels and long lists are capped to Discord's limits; names are escaped everywhere.
+- **Smaller things:** concurrent first commands from one member share one join; button labels and long lists are capped to Discord's limits; names are escaped everywhere; a rush of roulette bets becomes one edit of the card instead of one each (Discord limits edits in a channel); a roulette card survives a restart of the bot.
 
 ### Tests
 
