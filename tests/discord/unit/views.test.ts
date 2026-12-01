@@ -4,7 +4,7 @@
  * that stay names. Discord's limits for one Components V2 message are 40
  * components and 4,000 characters of text.
  */
-import { ButtonStyle, ComponentType } from 'discord.js'
+import { ButtonStyle, ComponentType, createComponentBuilder, MessageFlags } from 'discord.js'
 import { describe, expect, it } from 'vitest'
 
 import type { DiscordBalance } from '../../../shared/features/discord.ts'
@@ -14,6 +14,7 @@ import type {
   BlackjackHand,
   Card,
   HandResult,
+  Move,
 } from '../../../shared/games/blackjack.ts'
 import type { RoundView } from '../../../shared/rounds.ts'
 import {
@@ -446,5 +447,91 @@ describe('work and balance', () => {
     expect(help).toContain('from 10 chips')
     expect(help).toContain('`.work`')
     expect(help).toContain('`.bal`')
+  })
+})
+
+describe('what Discord accepts', () => {
+  /** Every picture of a hand, as the bot would post it. */
+  const pictures = (
+    r: RoundView<BlackjackDetail>,
+    move: Move | 'deal',
+    extra: Partial<Parameters<typeof tableView>[0]> = {},
+  ) => framesFor(r, move).map((frame) => table(r, { frame, move, ...extra }))
+
+  it('passes discord.js’s own checks on every component of every message', () => {
+    const emoji: CardText = (card) => `<:c1_${card}:${'9'.repeat(19)}>`
+    const long: Card[] = ['As', 'Ah', 'Ad', 'Ac', '2s', '2h', '2d', '2c', '3s', '3h', '3d']
+    const lost = table(settled(['Ts', '7d'], ['Th', '8c'], 'lose', 0))
+    const balance: DiscordBalance = {
+      userId: 'u1',
+      displayName: 'Tyton',
+      balance: 1250,
+      vault: 0,
+      tier: 'none',
+      place: 1,
+      players: 1,
+      season: { name: 'Test season', endsAt: '2026-12-31T00:00:00.000Z', over: false },
+    }
+    const work: IncomeResult = {
+      command: 'work',
+      outcome: 'paid',
+      amount: 4,
+      drawn: 4,
+      line: 'You parked cars for the high rollers.',
+      readyAt: '2026-12-01T03:05:00.000Z',
+      posted: false,
+    }
+    const payloads: Payload[] = [
+      ...pictures(round({ hands: [hand(['9s', '5d'])], dealer: ['7h'] }), 'deal'),
+      ...pictures(round({ hands: [hand(['8s', '8d'])], dealer: ['Ah'], peeked: true }), 'deal', {
+        cards: emoji,
+        note: 'You still have this hand going.',
+      }),
+      ...pictures(settled(['Ts', '7d'], ['7h', '5c', '2s', '4d'], 'lose', 0), 'stand'),
+      ...pictures(settled(['As', 'Kd'], ['9h', '7c'], 'blackjack', 250), 'deal', { cards: emoji }),
+      ...pictures(settled(['Ts', '8d'], ['9h', '9c'], 'push', 100), 'stand'),
+      ...pictures(
+        settled(['Ts', '3d', '9c'], ['7h', 'Tc'], 'bust', 0, {
+          slowReveal: true,
+          moves: [{ hand: 0, move: 'hit' }],
+        }),
+        'hit',
+      ),
+      ...pictures(settled(['Ts', '7d'], ['Th', '8c'], 'lose', 0), 'stand', { balance: 0 }),
+      ...pictures(
+        round(
+          {
+            hands: [hand(long, { done: true }), hand([...long].reverse(), { doubled: true })],
+            active: 1,
+            dealer: ['6h'],
+            moves: [{ hand: 0, move: 'split' }],
+          },
+          { stake: 300, allIn: true },
+        ),
+        'split',
+        { cards: emoji, name: '*'.repeat(32), balance: 0 },
+      ),
+      lost,
+      withoutButtons(lost.components),
+      workView(work, 1004, 'Tyton'),
+      workView({ ...work, line: 'Shift done.' }, 1004, '**Ty**'),
+      balanceView(balance),
+      balanceView({ ...balance, season: { ...balance.season, over: true } }),
+    ]
+    expect(payloads.length).toBeGreaterThan(20)
+    for (const payload of payloads) {
+      expect(payload.flags).toBe(MessageFlags.IsComponentsV2)
+      for (const component of payload.components) {
+        expect(() => createComponentBuilder(component).toJSON()).not.toThrow()
+      }
+    }
+  })
+
+  it('has checks that refuse what Discord would refuse', () => {
+    const empty = {
+      type: ComponentType.Container,
+      components: [{ type: ComponentType.TextDisplay, content: '' }],
+    }
+    expect(() => createComponentBuilder(empty as never).toJSON()).toThrow()
   })
 })

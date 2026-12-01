@@ -13,8 +13,8 @@ import { Client, Events, GatewayIntentBits, type TextBasedChannel } from 'discor
 import type { DiscordHello, TimingSample } from '../shared/features/discord.ts'
 import { CONFIG } from '../shared/config.ts'
 import { CardEmojis } from './cards.ts'
-import { Casino } from './casino.ts'
-import { ConfigError, readConfig } from './config.ts'
+import { Casino, CasinoError } from './casino.ts'
+import { ConfigError, readConfig, signInProblem } from './config.ts'
 import { createHandlers } from './handlers.ts'
 import { TimingLog } from './timing.ts'
 
@@ -63,6 +63,13 @@ async function checkCasino(): Promise<void> {
       : 'no season yet (the first player starts a test season)'
     console.info(`[casino] connected to ${config.casinoUrl} (${hello.deploy}): ${season}.`)
   } catch (error) {
+    if (error instanceof CasinoError && (error.status === 0 || error.status >= 500)) {
+      const what = error.status === 0 ? 'did not answer' : `answered ${error.status}`
+      console.error(
+        `[casino] ${config.casinoUrl} ${what}. Check CASINO_URL and that the preview is up; the bot tries again with each command.`,
+      )
+      return
+    }
     console.error(
       `[casino] ${config.casinoUrl} refused the bot: ${error instanceof Error ? error.message : String(error)}`,
     )
@@ -121,18 +128,28 @@ client.on(Events.Error, (error) => console.error('[discord]', error))
 process.on('unhandledRejection', (error) => console.error('[bot] unhandled', error))
 
 let stopping = false
-async function stop(signal: string) {
+/** Saves the timing log and signs off. A code other than 0 tells Railway to start the bot again. */
+async function stop(why: string, exitCode = 0) {
   if (stopping) return
   stopping = true
-  console.info(`[bot] ${signal}: saving the timing log and signing off.`)
+  console.info(`[bot] ${why}: saving the timing log and signing off.`)
   await timings.flush()
   await client.destroy()
-  process.exit(0)
+  process.exit(exitCode)
 }
 process.on('SIGTERM', () => void stop('SIGTERM'))
 process.on('SIGINT', () => void stop('SIGINT'))
 
+/** Discord will not have the bot: says what to fix in the developer portal, and stops. */
+function refused(problem: unknown) {
+  if (stopping) return
+  console.error(`[discord] ${signInProblem(problem)}`)
+  void stop('cannot play', 1)
+}
+// Only for a connection Discord will not take back, such as a reset token.
+client.on(Events.ShardDisconnect, (event) => refused(event.code))
+
 const commit = process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7)
 console.info(`[bot] starting${commit ? ` at ${commit}` : ''}.`)
 await checkCasino()
-await client.login(config.token)
+await client.login(config.token).catch(refused)

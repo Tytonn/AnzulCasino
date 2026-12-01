@@ -17,7 +17,7 @@ import {
   cardAsText,
   emojiName,
 } from '../../../bot/cards.ts'
-import { ConfigError, readConfig } from '../../../bot/config.ts'
+import { ConfigError, readConfig, signInProblem } from '../../../bot/config.ts'
 
 const GOOD = {
   DISCORD_TOKEN: 'token-from-the-portal',
@@ -78,6 +78,21 @@ describe('settings', () => {
       'DISCORD_CHANNEL_ID should be a long number. Copy it with Developer Mode on.',
       'DISCORD_ROLE_ID should be a long number. Copy it with Developer Mode on.',
     ])
+  })
+
+  it('says what to fix in the developer portal when Discord will not have the bot', () => {
+    const token = new Error('An invalid token was provided.')
+    Object.assign(token, { code: 'TokenInvalid' })
+    for (const problem of [token, 4004, new Error('Authentication failed')]) {
+      expect(signInProblem(problem)).toMatch(/^Discord refused the token\. .*Bot > Reset Token/)
+    }
+    for (const problem of [new Error('Used disallowed intents'), 4014]) {
+      expect(signInProblem(problem)).toMatch(/^Discord refused the Message Content intent\./)
+    }
+    expect(signInProblem(4013)).toBe('Discord closed the connection for good (code 4013).')
+    expect(signInProblem(new Error('getaddrinfo ENOTFOUND discord.com'))).toBe(
+      'Could not sign in to Discord: getaddrinfo ENOTFOUND discord.com',
+    )
   })
 
   it('never puts the token or the secret in its message', () => {

@@ -61,3 +61,25 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   if (problems.length > 0) throw new ConfigError(problems)
   return { token, secret, casinoUrl, channelId, roleId }
 }
+
+/**
+ * Why Discord would not let the bot in, in the developer portal's words: a
+ * sign-in error, or the code Discord closed the connection with for good
+ * (4004 a bad token, 4014 a privileged intent switched off). Never repeats
+ * the token.
+ */
+export function signInProblem(problem: unknown): string {
+  const intent =
+    'Discord refused the Message Content intent. Turn it on in the developer portal (Bot > Privileged Gateway Intents > Message Content), save, then restart the bot.'
+  const token =
+    'Discord refused the token. In the developer portal, Bot > Reset Token, then paste the new token into DISCORD_TOKEN (the bot’s token, not the Client Secret under OAuth2).'
+  if (problem === 4014) return intent
+  if (problem === 4004) return token
+  if (typeof problem === 'number')
+    return `Discord closed the connection for good (code ${problem}).`
+  const message = problem instanceof Error ? problem.message : String(problem)
+  const code = (problem as { code?: unknown } | null)?.code
+  if (/disallowed intents/i.test(message)) return intent
+  if (code === 'TokenInvalid' || /authentication failed/i.test(message)) return token
+  return `Could not sign in to Discord: ${message}`
+}

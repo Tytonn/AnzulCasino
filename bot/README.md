@@ -44,11 +44,26 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 **On Railway.** `railpack.json` at the repo root tells Railway's builder what to do: Node 24, no build (Node runs the TypeScript as it is), and `node bot/main.ts` to start, so Railway's stop signal reaches the bot and it saves its last timings before it goes. The bot only makes outgoing connections, so it needs no domain or port. Its log shows, on start:
 
 ```
+[bot] starting at 956e682.
 [casino] connected to https://deploy-preview-23--playanzul.netlify.app (deploy-preview): Test season, ending ...
 [discord] signed in as Anzul Casino#1234.
 [discord] playing in #casino for members with @Players (5 cached).
 [cards] 53 of 53 card emojis ready, 53 uploaded now.
 ```
+
+When something is set up wrong, the log says what to fix, in the same words as the setting or the portal:
+
+| The log says | Fix |
+| --- | --- |
+| `The bot is not set up yet:` and a list | The Variables it names, on Railway |
+| `refused the bot: This deploy has no BOT_API_SECRET ...` | Add `BOT_API_SECRET` in Netlify for deploy previews, then redeploy the preview |
+| `refused the bot: ... does not match` | The two `BOT_API_SECRET` values differ: paste the same one in both |
+| `did not answer` | `CASINO_URL`, or the preview is still building |
+| `Discord refused the token` | Bot > Reset Token, and paste the new one into `DISCORD_TOKEN` |
+| `Discord refused the Message Content intent` | Bot > Privileged Gateway Intents > Message Content, save, restart |
+| `cannot see channel` or `no role` | `DISCORD_CHANNEL_ID` or `DISCORD_ROLE_ID`, and that the bot is in the server |
+
+The bot stops when Discord refuses it, and Railway starts it again; once the setting is fixed, the next start signs in.
 
 **Locally**, against `npm run dev`: put the five settings in `.env` (with `CASINO_URL=http://localhost:8888` and the same `BOT_API_SECRET` the dev server reads), then `npm run bot`. Use a second Discord application for this, never the test night's.
 
