@@ -411,6 +411,43 @@ describe('roulette', () => {
     expect(channel.visible.filter((p) => p.text.includes('Roulette ·'))).toEqual([moved])
   })
 
+  it('folds a rush of bets into one edit of the card', async () => {
+    await testDb.query(
+      `update shared_rounds set closes_at = now() - interval '1 second' where settled_at is null`,
+    )
+    const card = await say(TYTON, '.rl 25 red')
+    const spin = spinOf(card)
+    // Discord holds the next edit a while, as when the channel's edit limit is reached.
+    const edit = card.edit.bind(card)
+    let release = () => undefined as void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let edits = 0
+    card.edit = async (options: unknown) => {
+      edits += 1
+      await held
+      return edit(options)
+    }
+    const first = bot.onMessage(channel.type(ALICE, '.rl 25 black'))
+    await vi.waitFor(() => expect(edits).toBe(1))
+    const rush = [BOB, CAROL, DAVE].map((who) => bot.onMessage(channel.type(who, '.rl 25 odd')))
+    await vi.waitFor(async () => {
+      const [row] = await testDb.query<{ n: number }>(
+        `select count(*)::int as n from game_rounds where shared_round_id = $1`,
+        [spin],
+      )
+      expect(row?.n).toBe(5)
+    })
+    await sleep(100)
+    release()
+    await Promise.all([first, ...rush])
+    // The held edit, then one more with every bet that came in while it waited.
+    expect(edits).toBe(2)
+    expect(card.text).toContain(
+      '**Tyton** 25 on Red\n**Alice** 25 on Black\n**Bob** 25 on Odd\n**Carol** 25 on Odd\n**Dave** 25 on Odd',
+    )
+    expect(card.text).toContain('-# 125 on the table · 5 players')
+  })
+
   it('picks its card back up after a restart, and turns off one whose round was drawn', async () => {
     await testDb.query(
       `update shared_rounds set closes_at = now() - interval '1 second' where settled_at is null`,

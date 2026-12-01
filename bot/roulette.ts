@@ -264,7 +264,24 @@ interface Spin {
   over: boolean
   /** Settle requests made, for each one's own key. */
   asks: number
+  /** What the card shows: the bets, then the ball rolling, then the number. It never goes back. */
+  phase: SpinPhase
+  /** Updates asked for while one is on its way: the next shows them all at once. */
+  waiting: Waiting[]
+  /** An update of the card is on its way. */
+  showing: boolean
 }
+
+/** An ask to bring a spin's card up to date. */
+interface Waiting {
+  /** The member it is asked for: the players' names are looked up in their name. */
+  member: Member
+  /** A bet's message, where a new card goes up when the card is buried or gone. */
+  under: Message | null
+  done: (at: number | null) => void
+}
+
+const PHASES: readonly SpinPhase[] = ['betting', 'rolling', 'drawn']
 
 export function roulette(kit: Kit): Feature {
   const { casino, timings } = kit
@@ -296,6 +313,9 @@ export function roulette(kit: Kit): Feature {
       settling: false,
       over: false,
       asks: 0,
+      phase: 'betting',
+      waiting: [],
+      showing: false,
     }
     remember(spin)
     return spin
@@ -327,6 +347,62 @@ export function roulette(kit: Kit): Feature {
     }
   }
 
+  /** Puts a new card up under a bet, and takes the old one down. */
+  async function repost(spin: Spin, shown: Payload, under: Message): Promise<number> {
+    const old = spin.card
+    const posting = kit.reply(under, shown)
+    spin.card = posting.then(
+      (message) => message,
+      () => null,
+    )
+    const message = await posting
+    spin.cardId = message.id
+    spin.after = 0
+    if (old) void old.then((card) => card?.delete().catch(() => undefined))
+    return message.createdTimestamp
+  }
+
+  /**
+   * Brings the card up to date: edited where it is, or put up again under
+   * the bet when the channel has buried it or it is gone. Updates go one at
+   * a time, each drawn from the spin as it stands when it goes, so the asks
+   * that pile up while one is on its way (a rush of bets before the close)
+   * become one edit, and Discord's edit limit is spent once for them all.
+   * Resolves with when Discord showed it, or null when it could not.
+   */
+  function show(
+    spin: Spin,
+    member: Member,
+    under: Message | null,
+    phase: SpinPhase = spin.phase,
+  ): Promise<number | null> {
+    if (PHASES.indexOf(phase) > PHASES.indexOf(spin.phase)) spin.phase = phase
+    return new Promise((done) => {
+      spin.waiting.push({ member, under, done })
+      if (!spin.showing) void drain(spin)
+    })
+  }
+
+  async function drain(spin: Spin): Promise<void> {
+    spin.showing = true
+    while (spin.waiting.length > 0) {
+      const batch = spin.waiting.splice(0)
+      const last = batch[batch.length - 1]!
+      const under = batch.findLast((ask) => ask.under !== null)?.under ?? null
+      let at: number | null = null
+      try {
+        const shown = await payload(spin, last.member, spin.phase)
+        // A card the channel has buried goes up again under the bet; without a bet, it is edited where it is.
+        if (spin.card && !(under && spin.after > REPOST_AFTER)) at = await editCard(spin, shown)
+        if (at === null && under) at = await repost(spin, shown, under)
+      } catch (error) {
+        console.error(`[roulette] could not show round ${spin.table.roundNo}`, error)
+      }
+      for (const ask of batch) ask.done(at)
+    }
+    spin.showing = false
+  }
+
   function schedule(spin: Spin) {
     spin.timer?.cancel()
     const wait = Math.max(0, Date.parse(spin.table.closesAt) - Date.now()) + CLOSE_SLACK_MS
@@ -349,14 +425,14 @@ export function roulette(kit: Kit): Feature {
       if (done.state === 'open') {
         spin.settling = false
         schedule(spin)
-        await editCard(spin, await payload(spin, spin.settler, 'betting'))
+        await show(spin, spin.settler, null)
         return
       }
       spin.over = true
       spin.settling = false
-      await editCard(spin, await payload(spin, spin.settler, 'rolling'))
+      await show(spin, spin.settler, null, 'rolling')
       await kit.pause(ROLL_MS)
-      await editCard(spin, await payload(spin, spin.settler, 'drawn'))
+      await show(spin, spin.settler, null, 'drawn')
     } catch (error) {
       spin.settling = false
       console.error(`[roulette] could not settle round ${spin.table.roundNo}`, error)
@@ -387,24 +463,7 @@ export function roulette(kit: Kit): Feature {
     spin.table = newer(spin.table, answer.table)
     spin.settler = member
     if (!spin.over) schedule(spin)
-    const shown = await payload(spin, member, spin.over ? 'drawn' : 'betting')
-
-    if (spin.card && spin.after <= REPOST_AFTER) {
-      const at = await editCard(spin, shown)
-      if (at !== null) return at
-    }
-    // A new card, or one that slipped up the channel: it goes up under this bet.
-    const old = spin.card
-    const posting = kit.reply(under, shown)
-    spin.card = posting.then(
-      (message) => message,
-      () => null,
-    )
-    const message = await posting
-    spin.cardId = message.id
-    spin.after = 0
-    if (old) void old.then((card) => card?.delete().catch(() => undefined))
-    return message.createdTimestamp
+    return (await show(spin, member, under)) ?? Date.now()
   }
 
   async function bet(member: Member, bets: TypedBet[], key: string, trace: Trace) {
@@ -505,7 +564,8 @@ export function roulette(kit: Kit): Feature {
               spin.table = newer(spin.table, answer.table)
               spin.settler = member
               if (!spin.over) schedule(spin)
-              const at = await editCard(spin, await payload(spin, member, 'betting'))
+              // The card the member bet from is in view: it is edited where it is.
+              const at = await show(spin, member, null)
               timings.add(trace.sample(at ?? Date.now()))
               return
             }
