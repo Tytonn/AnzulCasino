@@ -10,7 +10,7 @@
  * .bal answered in public for good; each command and click timed into the
  * casino's log.
  */
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import type { Context } from '@netlify/functions'
@@ -70,6 +70,7 @@ const ALICE = person('498765432109876543', 'Alice')
 const BOB = person('433333333333333333', 'Bob')
 const CAROL = person('444444444444444444', 'Carol')
 const ERIN = person('466666666666666666', 'Erin')
+const DAVE = person('477777777777777777', 'Dave')
 const STRANGER = person('455555555555555555', 'Stranger', ['1299999999999999999'])
 
 /** The next cards the shoe deals, in order. */
@@ -237,12 +238,46 @@ describe('a hand of blackjack', () => {
     expect(next.text).toContain('Dealer **21**\n## `6♥` `K♣` `5♠`')
     expect(next.text).toContain('**21 beats 16.** Tyton loses **100**.')
 
-    // The copy posted by .bj 50 is out of date now: its click says so, to Tyton alone.
+    // The copy posted by .bj 50 is out of date now: a click on it shows how the hand ended.
     const stale = channel.click(TYTON, again2, again2.button('Hit'))
     await bot.onInteraction(stale.interaction)
-    expect(stale.answers).toEqual(['reply (only them)'])
-    expect(channel.whispersTo(TYTON).at(-1)?.text).toBe('That hand is over. Deal a new one.')
-    expect(again2.text).toContain('You still have this hand going.')
+    expect(stale.answers).toEqual(['update'])
+    expect(again2.text).toContain('**21 beats 16.** Tyton loses **100**.')
+    expect(again2.text).not.toContain('You still have this hand going.')
+    expect(again2.buttons.map((b) => b.label)).toEqual(['Deal again · 100'])
+  })
+
+  it('shows a hand played on the site as it ended, and says so only when it is long gone', async () => {
+    stack('9s', '7h', '5d')
+    await bot.onMessage(channel.type(DAVE, '.bj 50'))
+    const hand = channel.last
+    const hit = hand.button('Hit')
+    const action = parseButtonId(hit.custom_id)
+    if (action?.kind !== 'move') throw new Error('No move on the hand')
+
+    // Dave stands on the site: the hole card makes the dealer 17, and 17 beats 14.
+    stack('Tc')
+    await casino.call('POST', '/api/blackjack/move', {
+      member: { id: DAVE.id, username: 'dave', displayName: 'Dave' },
+      body: { move: 'stand', roundId: action.roundId, steps: action.steps },
+      key: randomUUID(),
+    })
+
+    const late = channel.click(DAVE, hand, hit)
+    await bot.onInteraction(late.interaction)
+    expect(late.answers).toEqual(['update'])
+    expect(hand.text).toContain('**17 beats 14.** Dave loses **50**.')
+    expect(hand.buttons.map((b) => b.label)).toEqual(['Deal again · 50'])
+
+    // A click on a hand the table no longer lists answers Dave alone.
+    await testDb.query(
+      `update game_rounds set settled_at = now() - interval '1 day' where id = $1`,
+      [action.roundId],
+    )
+    const gone = channel.click(DAVE, hand, hit)
+    await bot.onInteraction(gone.interaction)
+    expect(gone.answers).toEqual(['reply (only them)'])
+    expect(channel.whispersTo(DAVE).at(-1)?.text).toBe('That hand is over. Deal a new one.')
   })
 
   it('tells Discord to wait when the casino is slow, then shows the table', async () => {

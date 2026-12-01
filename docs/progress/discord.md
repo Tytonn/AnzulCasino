@@ -23,7 +23,7 @@ Step 1 of the plan "Moving play into a Discord bot" (Claude Doc, Nov 22, 2026), 
 - discord.js 14.28.1 (new dependency), Components V2 messages, three gateway intents, permissions 68608 (View Channel, Send Messages, Read Message History).
 - One channel and one role, both settings; everyone else ignored (Tyton's change 1).
 - Never deletes a member's message, never asks for Manage Messages; `.bal`, `.work` and hands answer in public and stay (change 2). Its own hints delete themselves.
-- Blackjack plays on one message: buttons edit it, a finished hand turns the dealer's cards one picture at a time with the site's pauses (and the slow reveal for big bets), and Deal again posts the next hand under it. A click is answered at once when the casino is quick, or deferred after 1.5 seconds.
+- Blackjack plays on one message: buttons edit it, a finished hand turns the dealer's cards one picture at a time with the site's pauses (and the slow reveal for big bets), and Deal again posts the next hand under it. A click is answered at once when the casino is quick, or deferred after 1.5 seconds. A click on a hand that moved on (played on the site, or stood while idle) shows on that message how it ended, and `.bj` with a hand already going shows that hand again with its buttons.
 - The timing log (change 3): each command and click from Discord making it to Discord stamping the answer, with the parts, deferrals, idle time and the dealer reveal kept apart. Logged by the bot and saved on the preview; `GET /api/discord/timings` sums it up.
 - Card emojis drawn from the site's card art (`scripts/discord/card-emojis.ts`), uploaded as the app's own emojis on start.
 - `railpack.json` for Railway: Node 24, no build, starts `node bot/main.ts`.
@@ -31,7 +31,7 @@ Step 1 of the plan "Moving play into a Discord bot" (Claude Doc, Nov 22, 2026), 
 ### Tests
 
 - `tests/discord/integration/bot-api.test.ts`, `join-season.test.ts`: signing, joining, the live site refusing, rate limits, the timing summary.
-- `tests/discord/integration/bot-handlers.test.ts`: whole hands through a stand-in Discord (`fake-discord.ts`, which holds the bot to Discord's rules for answering a click) against the real API and database: the role and channel gate, the click flow, Deal again, a double click, a stale click, a slow casino, work, balance, hints, and the timing log reaching the casino.
+- `tests/discord/integration/bot-handlers.test.ts`: whole hands through a stand-in Discord (`fake-discord.ts`, which holds the bot to Discord's rules for answering a click) against the real API and database: the role and channel gate, the click flow, Deal again, a double click, a stale click, a hand played on the site, a slow casino, work, balance, hints, and the timing log reaching the casino.
 - `tests/discord/unit/`: the views, command parsing, the API client, the timing log, settings and the card emojis.
 
 ## Not done

@@ -117,6 +117,8 @@ client.on(Events.InteractionCreate, (interaction) => {
 })
 client.on(Events.Warn, (warning) => console.warn('[discord]', warning))
 client.on(Events.Error, (error) => console.error('[discord]', error))
+// A promise nobody waited on is logged, not fatal: one bad message must not end the night.
+process.on('unhandledRejection', (error) => console.error('[bot] unhandled', error))
 
 let stopping = false
 async function stop(signal: string) {
@@ -130,5 +132,7 @@ async function stop(signal: string) {
 process.on('SIGTERM', () => void stop('SIGTERM'))
 process.on('SIGINT', () => void stop('SIGINT'))
 
+const commit = process.env.RAILWAY_GIT_COMMIT_SHA?.slice(0, 7)
+console.info(`[bot] starting${commit ? ` at ${commit}` : ''}.`)
 await checkCasino()
 await client.login(config.token)

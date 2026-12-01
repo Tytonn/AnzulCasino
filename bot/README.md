@@ -14,7 +14,7 @@ The bot decides nothing. It is one more client of the casino's API: every chip, 
 | `.help` | The commands |
 
 - The bot answers only in one channel, and only members with one role. Everyone else is ignored, and their clicks do nothing.
-- Typed commands are never deleted, and the bot never asks for Manage Messages. Hands, work and balance replies stay. Hints (a typo, a missing bet, a cooldown, a refusal) delete themselves after 20 seconds; `.help` after a minute. A click on someone else's hand, or on a hand that is over, answers only the member who clicked.
+- Typed commands are never deleted, and the bot never asks for Manage Messages. Hands, work and balance replies stay. Hints (a typo, a missing bet, a cooldown, a refusal) delete themselves after 20 seconds; `.help` after a minute. A click on someone else's hand answers only the member who clicked. A click on a hand that moved on (played on the site, or stood by the table while idle) shows on the message how it ended; a hand long over answers only the member who clicked.
 - Nobody is pinged, not even by a reply.
 - A member's first command makes their player on the preview, with the season's starting chips and no password (they cannot sign in to the site with it). If the preview has no season yet, the first command starts a test season, like the test accounts do.
 

@@ -104,7 +104,7 @@ function refusalText(error: CasinoError): string {
   if (error.refusal) return error.message
   if (error.status === 401 || error.status === 403) {
     console.error(`[casino] ${error.code}: ${error.message}`)
-    return 'The bot is not connected to the casino right. Tyton can check its log.'
+    return 'The casino turned the bot away. Tyton can check the bot’s log.'
   }
   console.error(`[casino] ${error.code}: ${error.message}`, error.extra)
   return 'The casino did not answer. Try again in a moment.'
@@ -230,16 +230,21 @@ export function createHandlers(deps: Deps) {
   /** Members whose Deal again is on its way, so a double click deals one hand. */
   const dealing = new Set<string>()
 
-  /** Plays out a hand's pictures on a surface, then logs the timing. */
+  /**
+   * Plays out a hand's pictures on a surface, then logs the timing. `again`
+   * shows a hand as it stands now, in one picture, with nothing replayed.
+   */
   async function showHand(
     surface: Surface,
     play: Play,
     owner: Member,
     move: Move | 'deal',
     trace: Trace,
-    note?: string,
+    options: { note?: string; again?: boolean } = {},
   ): Promise<void> {
-    const frames = framesFor(play.round, move)
+    const { note } = options
+    const all = framesFor(play.round, move)
+    const frames = options.again ? all.slice(-1) : all
     let answeredAt = 0
     let lastAt: number | null = null
     for (const [index, frame] of frames.entries()) {
@@ -274,11 +279,15 @@ export function createHandlers(deps: Deps) {
   }
 
   /**
-   * The member already has a hand going (maybe from the site, or a message
-   * scrolled away): posts it again with its buttons. A hand left idle past
-   * the casino's limit has stood by now, and then the new one is dealt.
+   * One of the member's hands as the table has it now, with their balance:
+   * the open one, or a given one that ended in the last few minutes (the
+   * room lists both). Null when the table has neither.
    */
-  async function openHand(member: Member, trace: Trace): Promise<Play | null> {
+  async function findHand(
+    member: Member,
+    trace: Trace,
+    which: (round: Play['round']) => boolean,
+  ): Promise<Play | null> {
     const mine = await casino.call<DiscordBalance>('GET', '/api/discord/balance', {
       member,
       sink: trace,
@@ -287,13 +296,22 @@ export function createHandlers(deps: Deps) {
       member,
       sink: trace,
     })
-    const round = room.rounds.find((r) => r.userId === mine.userId && r.status === 'open')
+    const round = room.rounds.find((r) => r.userId === mine.userId && which(r))
     return round
       ? {
           round,
           wallet: { seasonId: 0, balance: mine.balance, vault: mine.vault, version: 0 },
         }
       : null
+  }
+
+  /**
+   * The member already has a hand going (maybe from the site, or a message
+   * scrolled away): posts it again with its buttons. A hand left idle past
+   * the casino's limit has stood by now, and then the new one is dealt.
+   */
+  function openHand(member: Member, trace: Trace): Promise<Play | null> {
+    return findHand(member, trace, (round) => round.status === 'open')
   }
 
   async function deal(surface: Surface, member: Member, bet: string, key: string, trace: Trace) {
@@ -311,7 +329,10 @@ export function createHandlers(deps: Deps) {
       const open = await openHand(member, trace)
       if (open) {
         trace.outcome = 'round_open'
-        await showHand(surface, open, member, 'deal', trace, 'You still have this hand going.')
+        await showHand(surface, open, member, 'deal', trace, {
+          note: 'You still have this hand going.',
+          again: true,
+        })
       } else {
         await showHand(surface, await call(), member, 'deal', trace)
       }
@@ -427,11 +448,13 @@ export function createHandlers(deps: Deps) {
       if (!(error instanceof CasinoError)) throw error
       trace.outcome = codeOf(error)
       if (['stale_move', 'no_round', 'round_closed'].includes(error.code)) {
-        // The hand moved on (a click from another device, or a hand that stood
-        // while idle): show it as it is now.
-        const open = await openHand(member, trace).catch(() => null)
-        if (open && open.round.id === action.roundId) {
-          await showHand(click.surface(), open, member, 'deal', trace)
+        // The hand moved on (played on the site, clicked twice, or stood by
+        // the table while idle): show it on this message as it is now.
+        const now = await findHand(member, trace, (round) => round.id === action.roundId).catch(
+          () => null,
+        )
+        if (now) {
+          await showHand(click.surface(), now, member, 'deal', trace, { again: true })
           return
         }
         timings.add(trace.sample(await click.notice('That hand is over. Deal a new one.')))
