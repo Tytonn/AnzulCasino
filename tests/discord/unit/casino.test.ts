@@ -6,7 +6,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { type CallRecord, Casino, CasinoError, serverTiming } from '../../../bot/casino.ts'
+import {
+  type CallRecord,
+  Casino,
+  CasinoError,
+  serverTiming,
+  viaDiscord,
+} from '../../../bot/casino.ts'
 import { verifyBotRequest } from '../../../server/lib/bot.ts'
 import type { DeployInfo } from '../../../server/lib/deploy.ts'
 
@@ -81,7 +87,7 @@ describe('signed requests', () => {
 
     const [deal, hello] = sent
     expect(deal?.request.url).toBe(
-      'https://deploy-preview-23--playanzul.netlify.app/api/blackjack/deal',
+      'https://deploy-preview-23--playanzul.netlify.app/api/discord/blackjack/deal',
     )
     expect(deal?.headers.get('idempotency-key')).toBe('dc-1')
     expect(deal?.headers.get('content-type')).toBe('application/json')
@@ -102,6 +108,14 @@ describe('signed requests', () => {
   })
 })
 
+describe('one function for every call', () => {
+  it('reaches the games’ routes through the Discord function', () => {
+    expect(viaDiscord('/api/blackjack/deal')).toBe('/api/discord/blackjack/deal')
+    expect(viaDiscord('/api/economy/work')).toBe('/api/discord/economy/work')
+    expect(viaDiscord('/api/discord/balance')).toBe('/api/discord/balance')
+  })
+})
+
 describe('members new to the casino', () => {
   it('joins a member the casino does not know, then sends the request again with the same key', async () => {
     const { sent, fetcher } = network(
@@ -116,9 +130,9 @@ describe('members new to the casino', () => {
     )
     expect(play.round.id).toBe(7)
     expect(sent.map((s) => `${s.method} ${s.path}`)).toEqual([
-      'POST /api/blackjack/deal',
+      'POST /api/discord/blackjack/deal',
       'POST /api/discord/join',
-      'POST /api/blackjack/deal',
+      'POST /api/discord/blackjack/deal',
     ])
     expect(JSON.parse(sent[1]!.body)).toEqual({ username: 'tyton', displayName: 'Tyton' })
     expect(verifyBotRequest(sent[1]!.request, sent[1]!.body, PREVIEW)).toEqual({

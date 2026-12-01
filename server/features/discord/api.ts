@@ -1,14 +1,18 @@
 /**
  * The Discord bot prototype's endpoints (Tyton, Dec 1, 2026), served by
- * netlify/functions/discord-api.ts. The bot plays through the games' own
- * endpoints, like any player (blackjack's deal and move, economy's work);
- * these are what only the bot needs:
+ * netlify/functions/discord-api.ts. What only the bot needs:
  *
  *   GET  /api/discord/hello     the bot checks its setup when it starts
  *   POST /api/discord/join      { username, displayName } -> the member's player, made on first use
  *   GET  /api/discord/balance   what .bal shows: wallet, vault, rank and place
  *   POST /api/discord/timings   { samples } the bot's timing log
  *   GET  /api/discord/timings   ?since= the log's summary, for anyone signed in to the preview
+ *
+ * The bot plays through the games' own routes, like any player, and reaches
+ * them here too (botPlayRoutes): /api/discord/blackjack/deal is blackjack's
+ * own deal. Every call the bot makes then lands on this one function, so one
+ * warm instance answers a whole night instead of three functions each
+ * starting cold, and a cold start is one bundled file (scripts/discord/bundle-function.ts).
  *
  * Signed requests work only on deploy previews, branch deploys and local
  * development (server/lib/bot.ts), so every Discord player is a preview's.
@@ -24,8 +28,10 @@ import {
 import { db } from '../../lib/db.ts'
 import { usesCopyDatabase } from '../../lib/deploy.ts'
 import { ApiError, badRequest, notFound } from '../../lib/errors.ts'
-import { createApi, route } from '../../lib/http.ts'
+import { blackjackRoutes } from '../../games/blackjack/api.ts'
+import { type AnyRoute, createApi, route } from '../../lib/http.ts'
 import { currentSeason, runningSeason, standings } from '../../lib/seasons.ts'
+import { economyRoutes } from '../economy/api.ts'
 import { joinDiscordMember } from './players.ts'
 import { saveTimings, timingSummary } from './timings.ts'
 
@@ -111,4 +117,21 @@ export const discordRoutes = [
   }),
 ]
 
-export const discordApi = createApi(discordRoutes)
+/** The game routes the bot plays, as the site serves them. */
+export const BOT_PLAYS = [
+  'POST /api/blackjack/deal',
+  'POST /api/blackjack/move',
+  'GET /api/blackjack/room',
+  'POST /api/economy/work',
+] as const
+
+/**
+ * The same routes under /api/discord/, unchanged: the same rules, input,
+ * rate limits and idempotency, with the signature checked on the path the
+ * bot called.
+ */
+export const botPlayRoutes: AnyRoute[] = ([...blackjackRoutes, ...economyRoutes] as AnyRoute[])
+  .filter((r) => (BOT_PLAYS as readonly string[]).includes(`${r.method} ${r.path}`))
+  .map((r) => ({ ...r, path: r.path.replace(/^\/api\//, '/api/discord/') }))
+
+export const discordApi = createApi([...(discordRoutes as AnyRoute[]), ...botPlayRoutes])

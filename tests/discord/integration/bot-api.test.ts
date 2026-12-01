@@ -6,12 +6,13 @@
  * site refuses them all, and the timing log sums up the test night.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { coreApi } from '../../../server/core/api.ts'
 import { adminApi } from '../../../server/features/admin/api.ts'
-import { discordApi } from '../../../server/features/discord/api.ts'
+import { botPlayRoutes, discordApi } from '../../../server/features/discord/api.ts'
 import { NO_PASSWORD } from '../../../server/features/discord/players.ts'
 import { economyApi } from '../../../server/features/economy/api.ts'
 import { blackjackApi } from '../../../server/games/blackjack/api.ts'
@@ -184,11 +185,64 @@ describe('signed requests as the player', () => {
   it('count against the player’s rate limit', async () => {
     await join(MEMBER)
     const bot = botClient(discordApi, { secret: SECRET })
+    // The limit counts in fixed one-minute windows: start in a fresh one, so all 121 land in it.
+    const left = 60_000 - (Date.now() % 60_000)
+    if (left < 5_000) await sleep(left + 50)
     const answers = []
     for (let i = 0; i < 121; i++)
       answers.push((await bot.get('/api/discord/balance', MEMBER)).status)
     expect(answers.slice(0, 120).every((s) => s === 200)).toBe(true)
     expect(answers[120]).toBe(429)
+  })
+})
+
+describe('the bot’s plays, through the Discord function', () => {
+  it('deals, moves, reads the room and works under /api/discord/, by the games’ own rules', async () => {
+    const { user } = await join(MEMBER)
+    const bot = botClient(discordApi, { secret: SECRET })
+    const dealt = await bot.post('/api/discord/blackjack/deal', { bet: '25' }, MEMBER, key())
+    expect(dealt.status).toBe(200)
+    expect(dealt.body.round.userId).toBe(user.id)
+    expect(dealt.headers.get('server-timing')).toMatch(/^app;dur=\d+$/)
+    let round = dealt.body.round
+    while (round.status === 'open') {
+      const moved = await bot.post(
+        '/api/discord/blackjack/move',
+        { move: 'stand', roundId: round.id, steps: round.steps },
+        MEMBER,
+        key(),
+      )
+      expect(moved.status).toBe(200)
+      round = moved.body.round
+    }
+    const room = await bot.get('/api/discord/blackjack/room', MEMBER)
+    expect(room.status).toBe(200)
+    expect(room.body.rounds.some((r: { id: number }) => r.id === round.id)).toBe(true)
+
+    // The same rules: a chip-moving request needs its key, and a bet its schema.
+    const keyless = await bot.post('/api/discord/blackjack/deal', { bet: '25' }, MEMBER)
+    expect(keyless.body.error.code).toBe('missing_idempotency_key')
+    const nonsense = await bot.post('/api/discord/blackjack/deal', { bet: 'lots' }, MEMBER, key())
+    expect(nonsense.status).toBe(400)
+
+    await join(OTHER, 'Alice', 'alice')
+    const worked = await bot.post('/api/discord/economy/work', {}, OTHER, key())
+    expect(worked.status).toBe(200)
+    expect(worked.body.result.outcome).toBe('paid')
+  })
+
+  it('serves only the routes the bot plays', async () => {
+    await join(MEMBER)
+    const bot = botClient(discordApi, { secret: SECRET })
+    expect(botPlayRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
+      'GET /api/discord/blackjack/room',
+      'POST /api/discord/blackjack/deal',
+      'POST /api/discord/blackjack/move',
+      'POST /api/discord/economy/work',
+    ])
+    for (const path of ['/api/discord/economy/crime', '/api/discord/economy/collect']) {
+      expect((await bot.post(path, {}, MEMBER, key())).status, path).toBe(404)
+    }
   })
 })
 

@@ -165,9 +165,9 @@ describe('a hand of blackjack', () => {
     await bot.onMessage(channel.type(ERIN, '.bj 100'))
 
     expect(calls).toEqual([
-      'POST /api/blackjack/deal',
+      'POST /api/discord/blackjack/deal',
       'POST /api/discord/join',
-      'POST /api/blackjack/deal',
+      'POST /api/discord/blackjack/deal',
     ])
     const [player] = await testDb.query<{ display_name: string }>(
       `select display_name from users where discord_id = $1`,
@@ -234,7 +234,7 @@ describe('a hand of blackjack', () => {
     await Promise.all([bot.onInteraction(first.interaction), bot.onInteraction(second.interaction)])
     expect(first.answers).toEqual(['update', 'editReply', 'editReply'])
     expect(second.answers).toEqual(['deferUpdate'])
-    expect(calls.slice(calls0)).toEqual(['POST /api/blackjack/move'])
+    expect(calls.slice(calls0)).toEqual(['POST /api/discord/blackjack/move'])
     expect(next.text).toContain('Dealer **21**\n## `6♥` `K♣` `5♠`')
     expect(next.text).toContain('**21 beats 16.** Tyton loses **100**.')
 
@@ -288,7 +288,7 @@ describe('a hand of blackjack', () => {
 
     // Hit to 21: the hand stands by itself, and the dealer's 17 loses to it.
     stack('5c', 'Tc')
-    slow.set('/api/blackjack/move', 80)
+    slow.set('/api/discord/blackjack/move', 80)
     const hit = channel.click(ALICE, hand, hand.button('Hit'))
     await patient.onInteraction(hit.interaction)
     expect(hit.answers).toEqual(['deferUpdate', 'editReply', 'editReply'])

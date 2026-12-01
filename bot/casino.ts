@@ -4,6 +4,10 @@
  * the first time they play, each call timed for the log, and a call the
  * network dropped sent once more with the same idempotency key, so nothing
  * happens twice.
+ *
+ * The bot names the games' own routes (/api/blackjack/deal) and reaches
+ * them through the Discord function (/api/discord/blackjack/deal), so one
+ * warm function answers every call (server/features/discord/api.ts).
  */
 import { signBotRequest } from '../server/lib/bot.ts'
 import type { DiscordJoined } from '../shared/features/discord.ts'
@@ -74,6 +78,11 @@ function parseJson(raw: string): unknown {
   }
 }
 
+/** A game route, as the Discord function serves it: /api/blackjack/deal -> /api/discord/blackjack/deal. */
+export function viaDiscord(path: string): string {
+  return path.startsWith('/api/discord/') ? path : path.replace(/^\/api\//, '/api/discord/')
+}
+
 /** Gateway errors from Netlify's edge: the request may not have reached the function. */
 const RETRY_STATUSES = new Set([502, 503, 504])
 
@@ -121,8 +130,9 @@ export class Casino {
     })
   }
 
-  private async send<T>(method: 'GET' | 'POST', path: string, options: CallOptions): Promise<T> {
+  private async send<T>(method: 'GET' | 'POST', route: string, options: CallOptions): Promise<T> {
     const body = options.body === undefined ? '' : JSON.stringify(options.body)
+    const path = viaDiscord(route)
     for (let attempt = 1; ; attempt++) {
       const headers: Record<string, string> = signBotRequest({
         secret: this.secret,

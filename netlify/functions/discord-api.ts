@@ -1,7 +1,10 @@
 /**
- * The Discord bot prototype's API: its setup check, its players, .bal and
- * its timing log. The bot plays the games through their own functions. The
- * routes live in server/features/discord/api.ts.
+ * The Discord bot prototype's API: its setup check, its players, .bal, its
+ * timing log, and the game routes it plays, so one warm function answers
+ * every call the bot makes. The routes live in server/features/discord/api.ts.
+ *
+ * On Netlify this ships as one bundled file (scripts/discord/bundle-function.ts),
+ * which starts in about a second where nft's 500 files take about four.
  */
 import type { Config } from '@netlify/functions'
 
