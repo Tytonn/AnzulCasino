@@ -236,26 +236,29 @@ export function createHandlers(deps: Deps) {
   const busy = new Set<number>()
   /** Members whose Deal again is on its way, so a double click deals one hand. */
   const dealing = new Set<string>()
-  /** Typed commands still waiting on the casino, by message id: the timer that shows typing. */
+  /**
+   * Waits on the casino that will end in a new post, by the id of the
+   * message or click that asked: the timer that shows the bot typing.
+   */
   const typing = new Map<string, ReturnType<typeof setTimeout>>()
 
-  /** Shows the bot typing if the casino is slow to answer this command. */
-  function typeIfSlow(message: Message<true>) {
+  /** Shows the bot typing in the channel if the casino is slow to answer. */
+  function typeIfSlow(id: string, channel: { sendTyping(): Promise<unknown> } | null) {
     const timer = setTimeout(() => {
-      typing.delete(message.id)
-      message.channel.sendTyping().catch(() => undefined)
+      typing.delete(id)
+      channel?.sendTyping().catch(() => undefined)
     }, typingAfterMs)
-    typing.set(message.id, timer)
+    typing.set(id, timer)
   }
 
-  function stopTyping(message: Message) {
-    clearTimeout(typing.get(message.id))
-    typing.delete(message.id)
+  function stopTyping(id: string) {
+    clearTimeout(typing.get(id))
+    typing.delete(id)
   }
 
   /** Answers a typed command. Typing stops first: a reply in the channel ends the wait. */
   function reply(message: Message, options: MessageReplyOptions): Promise<Message> {
-    stopTyping(message)
+    stopTyping(message.id)
     return message.reply({ ...options, failIfNotExists: false })
   }
 
@@ -276,7 +279,12 @@ export function createHandlers(deps: Deps) {
     const frames = options.again ? all.slice(-1) : all
     let answeredAt = 0
     let lastAt: number | null = null
+    // A picture is due its pause after the one before it was sent, so the
+    // time Discord takes to show one comes out of the pause, not on top of it.
+    let dueAt = 0
     for (const [index, frame] of frames.entries()) {
+      if (index > 0) await pause(Math.max(0, dueAt - Date.now()))
+      const sentAt = Date.now()
       const payload = tableView({
         round: play.round,
         balance: play.wallet.balance,
@@ -290,7 +298,7 @@ export function createHandlers(deps: Deps) {
       })
       if (index === 0) answeredAt = await surface.first(payload)
       else lastAt = await surface.next(payload)
-      if (frame.pauseMs > 0) await pause(frame.pauseMs)
+      dueAt = sentAt + frame.pauseMs
     }
     timings.add(trace.sample(answeredAt, lastAt))
   }
@@ -441,7 +449,7 @@ export function createHandlers(deps: Deps) {
       return
     }
     const member = memberOf(guildMember)
-    typeIfSlow(message)
+    typeIfSlow(message.id, message.channel)
     try {
       switch (parsed.command) {
         case 'bj':
@@ -455,7 +463,7 @@ export function createHandlers(deps: Deps) {
           return
       }
     } finally {
-      stopTyping(message)
+      stopTyping(message.id)
     }
   }
 
@@ -516,17 +524,44 @@ export function createHandlers(deps: Deps) {
     const before = interaction.message.components
       .map((component) => component.toJSON())
       .filter((json): json is APIContainerComponent => json.type === ComponentType.Container)
+    // The old hand keeps its result and loses its button at once, while the
+    // casino deals the next one, which then waits only for the slower of the two.
+    const stripped = interaction.update(withoutButtons(before))
+    stripped.catch(() => undefined)
+    const { channel } = interaction
+    typeIfSlow(interaction.id, channel && 'sendTyping' in channel ? channel : null)
+    let shownOn: Surface | null = null
+    const surface: Surface = {
+      async first(payload) {
+        stopTyping(interaction.id)
+        const answered = await stripped.then(
+          () => true,
+          (error: unknown) => {
+            console.error('[discord] could not answer a Deal again click', error)
+            return false
+          },
+        )
+        // Discord takes no answer to a click it has given up on, but the hand
+        // is dealt: it goes up as a reply under the old one, which loses its
+        // button by an ordinary edit.
+        if (!answered) {
+          void interaction.message.edit(withoutButtons(before)).catch(() => undefined)
+        }
+        shownOn = answered
+          ? followUpSurface(interaction)
+          : replySurface((shown) => interaction.message.reply({ ...shown, failIfNotExists: false }))
+        return shownOn.first(payload)
+      },
+      next(payload) {
+        if (!shownOn) throw new Error('No hand to edit yet')
+        return shownOn.next(payload)
+      },
+    }
     try {
-      // The old hand keeps its result and loses its button at once.
-      await interaction.update(withoutButtons(before))
-      await deal(
-        followUpSurface(interaction),
-        member,
-        String(action.bet),
-        `dc-${interaction.id}`,
-        trace,
-      )
+      await deal(surface, member, String(action.bet), `dc-${interaction.id}`, trace)
     } catch (error) {
+      stopTyping(interaction.id)
+      await stripped.catch(() => undefined)
       if (!interaction.replied) throw error
       // No new hand to show: the old one gets its button back.
       await interaction
@@ -539,6 +574,7 @@ export function createHandlers(deps: Deps) {
         .catch(() => null)
       timings.add(trace.sample(sent?.createdTimestamp ?? Date.now()))
     } finally {
+      stopTyping(interaction.id)
       dealing.delete(member.id)
     }
   }

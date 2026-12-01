@@ -21,13 +21,13 @@ import { Casino } from '../../../bot/casino.ts'
 import type { BotConfig } from '../../../bot/config.ts'
 import { createHandlers } from '../../../bot/handlers.ts'
 import { TimingLog } from '../../../bot/timing.ts'
-import { parseButtonId } from '../../../bot/views.ts'
+import { parseButtonId, PAUSE } from '../../../bot/views.ts'
 import type * as Rules from '../../../server/games/blackjack/rules.ts'
 import { discordApi } from '../../../server/features/discord/api.ts'
 import { economyApi } from '../../../server/features/economy/api.ts'
 import { blackjackApi } from '../../../server/games/blackjack/api.ts'
 import { db } from '../../../server/lib/db.ts'
-import { ledgerMismatches } from '../../../server/lib/wallet.ts'
+import { ledgerMismatches, moveBetweenAccounts } from '../../../server/lib/wallet.ts'
 import type { TimingSample, TimingSummary } from '../../../shared/features/discord.ts'
 import type { Card } from '../../../shared/games/blackjack.ts'
 import { useTestDatabase } from '../../helpers/db.ts'
@@ -71,6 +71,10 @@ const BOB = person('433333333333333333', 'Bob')
 const CAROL = person('444444444444444444', 'Carol')
 const ERIN = person('466666666666666666', 'Erin')
 const DAVE = person('477777777777777777', 'Dave')
+const FRANK = person('488888888888888888', 'Frank')
+const GINA = person('411111111111111111', 'Gina')
+const HUGO = person('422222222222222222', 'Hugo')
+const IVY = person('400000000000000001', 'Ivy')
 const STRANGER = person('455555555555555555', 'Stranger', ['1299999999999999999'])
 
 /** The next cards the shoe deals, in order. */
@@ -294,6 +298,114 @@ describe('a hand of blackjack', () => {
     expect(hit.answers).toEqual(['deferUpdate', 'editReply', 'editReply'])
     expect(hit.firstAnswerMs).toBeLessThan(3000)
     expect(hand.text).toContain('**21 beats 17.** Alice wins **100**.')
+  })
+})
+
+describe('the dealer’s pace', () => {
+  it('takes the time Discord spends showing a picture out of the pause before the next', async () => {
+    const pauses: number[] = []
+    const paced = createHandlers({ ...deps, pause: async (ms) => void pauses.push(ms) })
+    stack('9s', '7h', '5d')
+    await paced.onMessage(channel.type(IVY, '.bj 50'))
+    const hand = channel.last
+    expect(pauses).toEqual([])
+
+    // Stand: the table as the click left it, the hole card's pause, then the result.
+    stack('Tc')
+    const stand = channel.click(IVY, hand, hand.button('Stand'))
+    stand.holdUpdate = sleep(150)
+    await paced.onInteraction(stand.interaction)
+    expect(stand.answers).toEqual(['update', 'editReply'])
+    expect(pauses).toHaveLength(1)
+    expect(pauses[0]).toBeLessThanOrEqual(PAUSE.hole - 140)
+    expect(pauses[0]).toBeGreaterThan(PAUSE.hole - 450)
+  })
+})
+
+describe('Deal again', () => {
+  /** A hand of 50 played to the end: 14 stands against the dealer's 17 and loses. */
+  async function lostHand(who: Person, handlers = bot) {
+    stack('9s', '7h', '5d')
+    await handlers.onMessage(channel.type(who, '.bj 50'))
+    const hand = channel.last
+    stack('Tc')
+    await handlers.onInteraction(channel.click(who, hand, hand.button('Stand')).interaction)
+    expect(hand.buttons.map((b) => b.label)).toEqual(['Deal again · 50'])
+    return hand
+  }
+
+  it('deals the next hand while Discord takes the old one’s button away', async () => {
+    const hand = await lostHand(FRANK)
+    stack('8s', '6h', '8d')
+    const again = channel.click(FRANK, hand, hand.button('Deal again'))
+    let letGo = () => undefined as void
+    again.holdUpdate = new Promise<void>((resolve) => (letGo = resolve))
+    const done = bot.onInteraction(again.interaction)
+
+    // The casino deals while the update is still on its way.
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('POST /api/discord/blackjack/deal'))
+    expect(hand.buttons.map((b) => b.label)).toEqual(['Deal again · 50'])
+    letGo()
+    await done
+
+    expect(again.answers).toEqual(['update', 'followUp'])
+    expect(hand.buttons).toEqual([])
+    expect(channel.last.text).toContain('Frank **16**\n## `8♠` `8♦`')
+  })
+
+  it('shows the bot typing while a slow casino deals, and never after the hand is up', async () => {
+    const typist = createHandlers({ ...deps, pause: async () => undefined, typingAfterMs: 5 })
+    const hand = await lostHand(GINA, typist)
+    stack('8s', '6h', '8d')
+    slow.set('/api/discord/blackjack/deal', 60)
+    channel.events.length = 0
+    await typist.onInteraction(channel.click(GINA, hand, hand.button('Deal again')).interaction)
+    expect(channel.events).toEqual(['typing', 'post'])
+    expect(channel.last.text).toContain('Gina **16**')
+  })
+
+  it('gives the old hand its button back when the casino will not deal, and tells only the member why', async () => {
+    const hand = await lostHand(HUGO)
+    // Hugo puts all but 30 of his chips in his vault on the site.
+    const [player] = await testDb.query<{ id: string }>(
+      `select id from users where discord_id = $1`,
+      [HUGO.id],
+    )
+    const { balance } = await db().transaction((tx) =>
+      moveBetweenAccounts(tx, {
+        seasonId,
+        userId: player!.id,
+        amount: START - 50n - 30n,
+        from: 'wallet',
+        reason: 'vault_deposit',
+      }),
+    )
+    expect(balance).toBe(30n)
+
+    const again = channel.click(HUGO, hand, hand.button('Deal again'))
+    await bot.onInteraction(again.interaction)
+    expect(again.answers).toEqual(['update', 'editReply', 'followUp (only them)'])
+    expect(hand.buttons.map((b) => b.label)).toEqual(['Deal again · 50'])
+    expect(channel.whispersTo(HUGO).at(-1)?.text).toMatch(/30/)
+    expect(channel.last).toBe(hand)
+  })
+
+  it('still shows the hand it dealt when Discord gave up on the click', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const hand = await lostHand(CAROL)
+    stack('8s', '6h', '8d')
+    const late = channel.click(CAROL, hand, hand.button('Deal again'))
+    late.expired = true
+    await bot.onInteraction(late.interaction)
+    errors.mockRestore()
+
+    // The new hand goes up as a reply under the old one, which loses its button by an edit.
+    const next = channel.last
+    expect(next).not.toBe(hand)
+    expect(next.replyTo).toBe(hand.id)
+    expect(next.text).toContain('Carol **16**\n## `8♠` `8♦`')
+    expect(next.buttons.map((b) => b.label)).toEqual(['Hit', 'Stand', 'Double', 'Split'])
+    await vi.waitFor(() => expect(hand.buttons).toEqual([]))
   })
 })
 

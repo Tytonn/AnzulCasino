@@ -81,6 +81,11 @@ export class Posted {
     this.deleted = true
   }
 
+  /** The bot replies to its own message (a hand posted under another). */
+  async reply(options: any): Promise<Posted> {
+    return this.channel.post(options, null, this.id)
+  }
+
   /** The top-level components as discord.js hands them to the bot. */
   get components() {
     return (this.shown.components ?? []).map((json) => ({ toJSON: () => structuredClone(json) }))
@@ -132,6 +137,11 @@ export class Channel {
     this.id = id
   }
 
+  /** The bot shows it is typing here. */
+  async sendTyping(): Promise<void> {
+    this.events.push('typing')
+  }
+
   post(options: any, onlyFor: string | null = null, replyTo: string | null = null): Posted {
     const posted = new Posted(this, shownFrom(options), onlyFor, replyTo)
     this.posts.push(posted)
@@ -163,7 +173,7 @@ export class Channel {
       id,
       content,
       channelId: this.id,
-      channel: { sendTyping: async () => void this.events.push('typing') },
+      channel: this,
       author: { id: person.id, username: person.username, bot: options.bot ?? false },
       member,
       inGuild: () => true,
@@ -204,6 +214,10 @@ export class FakeClick {
   readonly answers: string[] = []
   /** Milliseconds from the click to its first answer. */
   firstAnswerMs: number | null = null
+  /** Discord gave up waiting for an answer (after its 3 seconds), and refuses one now. */
+  expired = false
+  /** Until this settles, Discord holds an update to the message: a slow round trip. */
+  holdUpdate: Promise<void> | null = null
 
   constructor(channel: Channel, person: Person, message: Posted, customId: string) {
     this.channel = channel
@@ -233,6 +247,7 @@ export class FakeClick {
   }
 
   private first(kind: string) {
+    if (this.expired) throw new Error(`${kind}: Unknown interaction`)
     if (this.deferred || this.replied) throw new Error(`${kind}: the click was already answered`)
     this.answers.push(kind)
     this.firstAnswerMs = Date.now() - this.createdAt
@@ -245,6 +260,7 @@ export class FakeClick {
 
   async update(options: any) {
     this.first('update')
+    if (this.holdUpdate) await this.holdUpdate
     await this.message.edit(options)
     this.replied = true
     return { resource: { message: { editedTimestamp: this.message.editedTimestamp } } }
