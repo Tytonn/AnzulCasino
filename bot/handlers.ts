@@ -68,6 +68,16 @@ export const TYPING_AFTER_MS = 1000
  * gets the casino's function started (Casino.warm), at most once a minute.
  */
 export const WARM_AFTER_SECONDS = 60
+/**
+ * Between games the bot keeps the casino's function from going cold: Netlify
+ * lets a quiet function go after about a quarter of an hour, and starting it
+ * again costs about 1.3 s, which a click has no typing to hide. Every
+ * KEEP_WARM_EVERY_MS (bot/main.ts) from a few quiet minutes after the last
+ * call until KEEP_WARM_FOR_SECONDS after it, the bot asks for the warm-up
+ * path, which never wakes the database.
+ */
+export const KEEP_WARM_EVERY_MS = 5 * 60_000
+export const KEEP_WARM_FOR_SECONDS = 60 * 60
 
 export interface Deps {
   config: BotConfig
@@ -613,6 +623,21 @@ export function createHandlers(deps: Deps) {
     void casino.warm()
   }
 
+  /**
+   * Called every KEEP_WARM_EVERY_MS. On a night with players, starts the
+   * casino's function before it goes cold, so a click after a long pause
+   * waits only for the database. An hour after the last call it stops.
+   */
+  function keepWarm(now = Date.now()): void {
+    const quiet = casino.quietSeconds(now)
+    if (quiet === null || quiet < KEEP_WARM_EVERY_MS / 1000 || quiet > KEEP_WARM_FOR_SECONDS) {
+      return
+    }
+    if (now - warmedAt < WARM_AFTER_SECONDS * 1000) return
+    warmedAt = now
+    void casino.warm()
+  }
+
   async function onInteraction(interaction: Interaction): Promise<void> {
     if (!interaction.isButton()) return
     const action = parseButtonId(interaction.customId)
@@ -632,5 +657,5 @@ export function createHandlers(deps: Deps) {
     else await againClick(interaction, action)
   }
 
-  return { onMessage, onInteraction, onTyping }
+  return { onMessage, onInteraction, onTyping, keepWarm }
 }

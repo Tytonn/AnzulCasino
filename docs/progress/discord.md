@@ -36,7 +36,9 @@ Measured on the preview, then fixed in this lane (`bot/README.md`, Speed):
 - **One function for the bot.** The games' own routes the bot plays are served under `/api/discord/` too (`botPlayRoutes`: blackjack's deal, move and room, the economy's work), unchanged, so one warm function answers every call the bot makes.
 - **Connections kept open.** A call more than 4 s after the last paid a new TCP and TLS handshake (about 0.4 s from the test container; a static file fetched every 2 s took it away, so it was the client's connection, not the function or the database). The bot's client keeps connections 25 s; the preview kept quiet ones 28 s and closed them by 32 s.
 - **Warm-up while typing.** The function goes cold after about a quarter of an hour. A member with the role typing after a quiet minute makes the bot request `/api/discord/warm`, a path the function does not serve: it starts and answers 404 before anything reads the database. The database is never woken early.
+- **Kept warm between games.** A click has no typing to start the function early, so from 5 quiet minutes after the bot's last call until an hour after it, the bot requests the same warm-up path every 5 minutes (at most 11 requests after each game, none touching the database). After an hour without a call it stops, and the function may go cold.
 - **Deal again** deals while Discord takes the old hand's button away; typing shows if the casino is slow; if Discord gave up on the click, the dealt hand still goes up as a reply. The dealer's pictures are paced from each send, so Discord's edit time comes out of the pause.
+- **The reveal keeps its secret.** While the dealer's cards turn, the footer shows the balance as the bet left it; a win's payout shows only with the result. A big bet's hole card turns slowly only while a hand still waits on it, as on the site, so a bust is not held for 1.3 s.
 
 ### Tests
 

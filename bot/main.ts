@@ -16,7 +16,7 @@ import { CONFIG } from '../shared/config.ts'
 import { CardEmojis } from './cards.ts'
 import { Casino, CasinoError } from './casino.ts'
 import { ConfigError, readConfig, signInProblem } from './config.ts'
-import { createHandlers } from './handlers.ts'
+import { createHandlers, KEEP_WARM_EVERY_MS } from './handlers.ts'
 import { TimingLog } from './timing.ts'
 
 function settings() {
@@ -134,7 +134,15 @@ client.on(Events.InteractionCreate, (interaction) => {
     .onInteraction(interaction)
     .catch((error: unknown) => console.error('[bot] click failed', error))
 })
-client.on(Events.TypingStart, (typing) => handlers.onTyping(typing))
+client.on(Events.TypingStart, (typing) => {
+  try {
+    handlers.onTyping(typing)
+  } catch (error) {
+    console.error('[bot] typing failed', error)
+  }
+})
+// Between games, the casino's function is kept from going cold (handlers.keepWarm).
+setInterval(() => handlers.keepWarm(), KEEP_WARM_EVERY_MS).unref()
 client.on(Events.Warn, (warning) => console.warn('[discord]', warning))
 client.on(Events.Error, (error) => console.error('[discord]', error))
 // A promise nobody waited on is logged, not fatal: one bad message must not end the night.

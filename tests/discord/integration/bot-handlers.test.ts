@@ -441,6 +441,33 @@ describe('a member typing', () => {
   })
 })
 
+describe('between games', () => {
+  it('keeps the casino’s function warm for an hour after the last call, and no longer', async () => {
+    const fresh = new Casino({ url: 'https://casino.test', secret: SECRET, fetcher })
+    const handlers = createHandlers({ ...deps, casino: fresh, pause: async () => undefined })
+    handlers.keepWarm()
+    // A bot nobody has played with yet leaves the casino alone.
+    expect(calls).toEqual([])
+
+    await handlers.onMessage(channel.type(TYTON, '.bal'))
+    calls.length = 0
+    const minutes = (n: number) => Date.now() + n * 60_000
+    // A few minutes after a call, the function is still warm.
+    handlers.keepWarm(minutes(4))
+    expect(calls).toEqual([])
+    handlers.keepWarm(minutes(9))
+    handlers.keepWarm(minutes(9.5))
+    handlers.keepWarm(minutes(14))
+    handlers.keepWarm(minutes(59))
+    // An hour after the last call the night is over, and the function may go cold.
+    handlers.keepWarm(minutes(61))
+    expect(calls).toEqual(Array(3).fill('GET /api/discord/warm'))
+    // None of it counts as a call: the database may still be asleep.
+    expect(fresh.quietSeconds()).toBeLessThan(60)
+    expect(fresh.quietSeconds(minutes(20))).toBeGreaterThan(19 * 60)
+  })
+})
+
 describe('a slow casino on a typed command', () => {
   it('shows the bot typing until the reply is in', async () => {
     const typist = createHandlers({ ...deps, pause: async () => undefined, typingAfterMs: 5 })

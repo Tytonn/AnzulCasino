@@ -79,10 +79,11 @@ Measured on the preview (Dec 1, 2026), and what the bot does about each:
 | Another instance starting while one is busy | 3.6 s | 0.5 s |
 | A call more than 4 s after the last one | 0.4 s more: Node's fetch had closed the connection, and a new one needs a handshake | Connections stay open 25 s (`KEEP_ALIVE_MS` in `casino.ts`) |
 | The first command after a quiet spell | Function start, database wake (about 1 s) and the command | When a member with the role starts typing after a quiet minute, the bot starts the function (`/api/discord/warm`, which never touches the database), so the command waits only for the database |
+| A click after a long pause (no typing to start the function) | Function start (1.3 s), database wake and the move | Between games the bot keeps the function warm: from 5 quiet minutes after its last call until an hour after it, it requests the warm-up path every 5 minutes. After an hour without a call it stops |
 
 - Every call the bot makes goes to the Discord function: the games' own routes are served under `/api/discord/` too (`/api/discord/blackjack/deal` is blackjack's deal, with the same rules, limits and idempotency), so one warm function answers a whole night instead of three that each start cold.
 - **Deal again** asks the casino for the next hand while Discord takes the old hand's button away, instead of one after the other.
-- The dealer's pictures keep their pace however slow Discord is: each is due its pause after the one before it was sent, so Discord's time comes out of the pause.
+- The dealer's pictures keep their pace however slow Discord is: each is due its pause after the one before it was sent, so Discord's time comes out of the pause. While they turn, the balance under the table is as the bet left it, so a win shows only with the result.
 - A warm call takes about 0.1 s in the function. The database sleeps after 5 minutes without a query, and nothing the bot does wakes it except a member's own command (and the bot's start-up check).
 
 ## Signed requests

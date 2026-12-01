@@ -27,6 +27,7 @@ import {
   type BlackjackDetail,
   type Card,
   handTotal,
+  isBust,
   isNatural,
   legalMoves,
   MOVE_NAMES,
@@ -171,6 +172,17 @@ function slowCardHand(detail: BlackjackDetail, move: Move | 'deal'): number | nu
   return slowHitFor(detail, { cards: hand.cards.slice(0, -1) }) ? last.hand : null
 }
 
+/**
+ * Whether the hole card turns slowly: a big bet with a hand still waiting on
+ * it, as on the site. A hand that has bust or has a blackjack is not waiting.
+ */
+function slowHole(detail: BlackjackDetail): boolean {
+  return (
+    detail.slowReveal &&
+    detail.hands.some((hand) => !isBust(hand.cards) && !isNatural(detail, hand))
+  )
+}
+
 /** The pictures to show for a round after a deal or a move, in order. */
 export function framesFor(round: RoundView<BlackjackDetail>, move: Move | 'deal'): Frame[] {
   const { detail } = round
@@ -183,7 +195,7 @@ export function framesFor(round: RoundView<BlackjackDetail>, move: Move | 'deal'
     frames.push({ dealerShown: dealt, playerCardDown: false, final: true, pauseMs: 0 })
     return frames
   }
-  const first = move === 'deal' ? PAUSE.deal : detail.slowReveal ? PAUSE.slowHole : PAUSE.hole
+  const first = move === 'deal' ? PAUSE.deal : slowHole(detail) ? PAUSE.slowHole : PAUSE.hole
   frames.push({ dealerShown: 1, playerCardDown: false, final: false, pauseMs: first })
   for (let shown = 2; shown < dealt; shown++) {
     frames.push({ dealerShown: shown, playerCardDown: false, final: false, pauseMs: PAUSE.draw })
@@ -301,7 +313,10 @@ export function tableView(input: TableInput): Payload {
   }
 
   const allIn = round.allIn ? ' · **all in**' : ''
-  const footer = `-# Bet ${formatChips(round.stake)}${allIn} · ${formatChips(input.balance)} left`
+  // Until the last picture, the balance is as the bet left it: a payout in it
+  // would give the result away while the dealer's cards are still turning.
+  const left = frame.final ? input.balance : input.balance - (round.payout ?? 0)
+  const footer = `-# Bet ${formatChips(round.stake)}${allIn} · ${formatChips(left)} left`
   if (!frame.final) {
     const waiting = frame.playerCardDown ? 'The card turns over…' : 'Dealer’s turn…'
     parts.push(text(`${waiting}\n${footer}`))

@@ -219,7 +219,7 @@ describe('the pictures of a hand', () => {
     expect(framesFor(r, 'deal')[0]).toMatchObject({ dealerShown: 1, pauseMs: PAUSE.deal })
   })
 
-  it('turns a big bet’s risky card and hole card slowly, as the site does', () => {
+  it('turns a big bet’s risky card slowly, as the site does', () => {
     const r = settled(['Ts', '3d', '9c'], ['7h', 'Tc'], 'bust', 0, {
       slowReveal: true,
       moves: [{ hand: 0, move: 'hit' }],
@@ -231,10 +231,11 @@ describe('the pictures of a hand', () => {
       final: false,
       pauseMs: PAUSE.slowCard,
     })
+    // The hand has bust: nothing waits on the hole card, so it turns at the usual pace.
     expect(frames[1]).toMatchObject({
       dealerShown: 1,
       playerCardDown: false,
-      pauseMs: PAUSE.slowHole,
+      pauseMs: PAUSE.hole,
     })
 
     const down = table(r, { frame: frames[0], move: 'hit' })
@@ -242,6 +243,45 @@ describe('the pictures of a hand', () => {
     expect(texts(down)[2]).not.toContain('9c')
     expect(texts(down).at(-1)).toContain('The card turns over…')
     expect(buttons(down)).toEqual([])
+  })
+
+  it('turns a big bet’s hole card slowly only while a hand waits on it', () => {
+    const waiting = settled(['Ts', '8d'], ['7h', 'Tc'], 'win', 200, { slowReveal: true })
+    expect(framesFor(waiting, 'stand')[0]).toMatchObject({ pauseMs: PAUSE.slowHole })
+
+    const small = settled(['Ts', '8d'], ['7h', 'Tc'], 'win', 200)
+    expect(framesFor(small, 'stand')[0]).toMatchObject({ pauseMs: PAUSE.hole })
+
+    const bust = settled(['Ts', '6d', 'Kc'], ['7h', 'Tc'], 'bust', 0, {
+      slowReveal: true,
+      moves: [{ hand: 0, move: 'hit' }],
+    })
+    // A hard 16's card is risky too: it turns slowly, then the hole card does not.
+    expect(framesFor(bust, 'hit').map((frame) => frame.pauseMs)).toEqual([
+      PAUSE.slowCard,
+      PAUSE.hole,
+      0,
+    ])
+
+    const split = round(
+      {
+        hands: [
+          hand(['8s', '7d', 'Kc'], { done: true, result: 'bust', payout: 0 }),
+          hand(['8h', 'Td'], { done: true, result: 'win', payout: 200 }),
+        ],
+        active: null,
+        dealer: ['7h', 'Tc'],
+        moves: [
+          { hand: 0, move: 'split' },
+          { hand: 0, move: 'hit' },
+          { hand: 1, move: 'stand' },
+        ],
+        slowReveal: true,
+      },
+      { status: 'settled', stake: 200, payout: 200, steps: 4 },
+    )
+    // One split hand has bust, the other still waits on the hole card.
+    expect(framesFor(split, 'stand')[0]).toMatchObject({ pauseMs: PAUSE.slowHole })
   })
 
   it('never turns a soft hand’s card slowly: one card cannot bust it', () => {
@@ -318,6 +358,19 @@ describe('the table', () => {
     expect(texts(view)[1]).toBe('Dealer **7**\n## [7h] [back]')
     expect(texts(view).at(-1)).toBe('Dealer’s turn…\n-# Bet 100 · 900 left')
     expect(buttons(view)).toEqual([])
+  })
+
+  it('keeps a win out of the balance until the dealer’s last card', () => {
+    const r = settled(['Ts', '8d'], ['7h', '5c', 'Td'], 'win', 200)
+    const pictures = framesFor(r, 'stand').map((frame) =>
+      table(r, { frame, move: 'stand', balance: 1100 }),
+    )
+    for (const picture of pictures.slice(0, -1)) {
+      expect(texts(picture).at(-1)).toBe('Dealer’s turn…\n-# Bet 100 · 900 left')
+    }
+    expect(texts(pictures.at(-1)!).at(-1)).toBe(
+      '**Dealer bust on 22.** Tyton wins **100**.\n-# Balance 1,100',
+    )
   })
 
   it('ends a loss in red, with the result in words and Deal again', () => {
