@@ -16,7 +16,7 @@ The bot decides nothing. It is one more client of the casino's API: every chip, 
 - The bot answers only in one channel, and only members with one role. Everyone else is ignored, and their clicks do nothing.
 - Typed commands are never deleted, and the bot never asks for Manage Messages. Hands, work and balance replies stay. Hints (a typo, a missing bet, a cooldown, a refusal) delete themselves after 20 seconds; `.help` after a minute. A click on someone else's hand answers only the member who clicked. A click on a hand that moved on (played on the site, or stood by the table while idle) shows on the message how it ended; a hand long over answers only the member who clicked.
 - Nobody is pinged, not even by a reply.
-- When the casino is slow to answer a typed command (a database waking up), the bot shows it is typing until its reply is in. A slow click shows Discord's own loading state.
+- When the casino is slow to answer a typed command or a **Deal again** (a database waking up), the bot shows it is typing until the answer is in: after a second, or at once after five quiet minutes. A slow click shows Discord's own loading state.
 - The bot's status, under its name in the member list, says where to play: `.bj 100 in #casino`.
 - A member's first command makes their player on the preview, with the season's starting chips and no password (they cannot sign in to the site with it). If the preview has no season yet, the first command starts a test season, like the test accounts do.
 
@@ -36,7 +36,7 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 
 ## Discord
 
-- **Gateway intents:** Guilds, Guild Messages and **Message Content**. Message Content is switched on in the developer portal (Bot > Privileged Gateway Intents). A small private bot like this one needs no approval for it.
+- **Gateway intents:** Guilds, Guild Messages, Guild Message Typing and **Message Content**. Only Message Content is switched on in the developer portal (Bot > Privileged Gateway Intents); a small private bot like this one needs no approval for it. Guild Message Typing tells the bot a member is typing, so it can start the casino's function before the command arrives (see Speed).
 - **Permissions:** View Channel, Send Messages and Read Message History in the bot's channel, and nothing else: `68608`. The invite link is `https://discord.com/oauth2/authorize?client_id=<application id>&scope=bot&permissions=68608`.
 - **Public Bot** off, so only Tyton can add it to a server.
 - **Card emojis** are the app's own emojis (an app may own 2,000; they need no Use External Emojis permission). On start the bot uploads whichever of the 53 pictures in `assets/cards/` are missing, once per app. Until they are there, cards show as text, such as `A♠`.
@@ -69,6 +69,22 @@ The bot stops when Discord refuses it, and Railway starts it again; once the set
 
 **Locally**, against `npm run dev`: put the five settings in `.env` (with `CASINO_URL=http://localhost:8888` and the same `BOT_API_SECRET` the dev server reads), then `npm run bot`. Use a second Discord application for this, never the test night's.
 
+## Speed
+
+Measured on the preview (Dec 1, 2026), and what the bot does about each:
+
+| What | Before | Now |
+| --- | --- | --- |
+| A function starting cold (after about a quarter of an hour without calls) | 4.5 s: Netlify copies each module a function imports into its zip, 511 files here | 1.3 s: the Discord function ships as one bundled file on Netlify (`scripts/discord/bundle-function.ts`, run after `npm run build`) |
+| Another instance starting while one is busy | 3.6 s | 0.5 s |
+| A call more than 4 s after the last one | 0.4 s more: Node's fetch had closed the connection, and a new one needs a handshake | Connections stay open 25 s (`KEEP_ALIVE_MS` in `casino.ts`) |
+| The first command after a quiet spell | Function start, database wake (about 1 s) and the command | When a member with the role starts typing after a quiet minute, the bot starts the function (`/api/discord/warm`, which never touches the database), so the command waits only for the database |
+
+- Every call the bot makes goes to the Discord function: the games' own routes are served under `/api/discord/` too (`/api/discord/blackjack/deal` is blackjack's deal, with the same rules, limits and idempotency), so one warm function answers a whole night instead of three that each start cold.
+- **Deal again** asks the casino for the next hand while Discord takes the old hand's button away, instead of one after the other.
+- The dealer's pictures keep their pace however slow Discord is: each is due its pause after the one before it was sent, so Discord's time comes out of the pause.
+- A warm call takes about 0.1 s in the function. The database sleeps after 5 minutes without a query, and nothing the bot does wakes it except a member's own command (and the bot's start-up check).
+
 ## Signed requests
 
 The bot signs each request with `BOT_API_SECRET` and names the Discord member it acts for (`server/lib/bot.ts`). The casino checks the signature, the clock (within a minute) and the member, then plays as that member's player with the same rate limits as the site. Signed requests work only where the database is a copy: deploy previews, branch deploys and local development. The live site refuses them all, so a leaked secret cannot touch real chips.
@@ -95,9 +111,9 @@ Each line goes to the bot's log (`[timing] command bj ok · 812 ms (...)`) and, 
 | `handlers.ts` | Commands and clicks: the channel and role gate, the hand's pictures, deferring a slow click |
 | `views.ts` | What the bot posts, as Components V2 messages |
 | `commands.ts` | Reading `.bj 100` and suggesting a fix for a typo |
-| `casino.ts` | The signed API client: joins new members, retries once, times each call |
+| `casino.ts` | The signed API client: joins new members, retries once, times each call, keeps connections open and warms the function |
 | `timing.ts` | The timing log |
 | `cards.ts`, `assets/cards/` | The card emojis, drawn by `scripts/discord/card-emojis.ts` from the site's card art |
 | `config.ts` | The settings |
 
-The casino's side is `server/features/discord/` and `server/lib/bot.ts`. Tests are in `tests/discord/`; `bot-handlers.test.ts` plays whole hands through a stand-in Discord against the real API and database.
+The casino's side is `server/features/discord/`, `server/lib/bot.ts` and `netlify/functions/discord-api.ts`, bundled on Netlify by `scripts/discord/bundle-function.ts`. Tests are in `tests/discord/`; `bot-handlers.test.ts` plays whole hands through a stand-in Discord against the real API and database, and `bundle.test.ts` plays one through the bundled function.
