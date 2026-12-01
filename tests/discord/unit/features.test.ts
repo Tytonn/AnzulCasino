@@ -955,6 +955,15 @@ describe('the casino’s words in Discord', () => {
     ).toBe('You are not in this season yet. If it keeps happening, ask the admin.')
   })
 
+  it('waits one second, not 1 seconds', () => {
+    expect(forDiscord('Slow down a little. Try again in 1 seconds.')).toBe(
+      'Slow down a little. Try again in 1 second.',
+    )
+    expect(forDiscord('Slow down a little. Try again in 11 seconds.')).toBe(
+      'Slow down a little. Try again in 11 seconds.',
+    )
+  })
+
   it('uses them for refusals and for the news', () => {
     const refusal = new CasinoError(
       409,

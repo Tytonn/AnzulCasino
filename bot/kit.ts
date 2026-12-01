@@ -100,7 +100,8 @@ export function clickerOf(interaction: ButtonInteraction | ModalSubmitInteractio
 /**
  * The casino's words as Discord reads them: its messages are written for
  * the site, so the site's Shop is the shop command here, and "reload the
- * page" has no page to reload.
+ * page" has no page to reload. A wait of one second is one second, not
+ * "1 seconds" as the rate limit puts it.
  */
 export function forDiscord(words: string, settings: Settings = DEFAULT_SETTINGS): string {
   const shop = `${settings.prefix}${settings.words.shop[0] ?? 'shop'}`
@@ -111,6 +112,7 @@ export function forDiscord(words: string, settings: Settings = DEFAULT_SETTINGS)
       / Reload the page, and if it keeps happening, ask the admin\./g,
       ' If it keeps happening, ask the admin.',
     )
+    .replace(/\b1 seconds\b/g, '1 second')
 }
 
 /** What the casino said no to, or why it did not answer, in words for the channel. */

@@ -321,6 +321,23 @@ describe('a double click', () => {
     expect(row?.n).toBe(1)
     expect(channel.whispersTo(DAVE)).toEqual([])
   })
+
+  it('flips the coin once', async () => {
+    const flips = async () => {
+      const [row] = await testDb.query<{ n: number }>(
+        `select count(*)::int as n from game_rounds where season_id = $1 and user_id = $2 and game = 'coinflip'`,
+        [seasonId, await playerId(FRANK)],
+      )
+      return row?.n ?? 0
+    }
+    const coin = await say(FRANK, '.flip 30 heads')
+    expect(await flips()).toBe(1)
+    const [first, second] = await twice(FRANK, coin, 'Tails')
+    expect(first.answers).toEqual(['update', 'editReply'])
+    expect(second.answers).toEqual(['deferUpdate'])
+    expect(await flips()).toBe(2)
+    expect(coin.text).toMatch(/Frank called \*\*tails\*\*/)
+  })
 })
 
 // ---------------------------------------------------------------- standings

@@ -28,6 +28,8 @@ Bets can be `50`, `2.5k`, `half` or `all`, from the casino's minimum bet.
 - The bot answers only in one channel, and only members with one role. Everyone else is ignored, and their clicks do nothing.
 - Typed commands are never deleted, and the bot never asks for Manage Messages. Games, income, steals, vault moves, balances and the leaderboard stay. Hints (a typo, a missing bet, a cooldown, a refusal) delete themselves after 20 seconds; `.help` after a minute. A click on someone else's hand, coin, steal list or shop door answers only the member who clicked. A click on a hand that moved on (played on the site, or stood by the table while idle) shows on the message how it ended.
 - Nobody is pinged, not even by a reply or a mention in a name.
+- A double click does a thing once. While a member's press of a hand's move, **Deal again**, a coin's side, **Buy**, **Rob** or **Grab** is being answered, their second press on that message is answered and changes nothing.
+- The casino's own words, written for the site, read right in Discord: "in the Shop" becomes "with .shop" (or the renamed command), the site's "reload the page" advice goes, and a result line from the site ends as a sentence.
 - When the casino is slow to answer a typed command or a **Deal again** (a database waking up), the bot shows it is typing until the answer is in: after a second, or at once after five quiet minutes. A slow click shows Discord's own loading state.
 - The bot's status, under its name in the member list, says where to play: `.bj 100 in #casino`.
 - A member's first command makes their player on the preview, with the season's starting chips and no password (they cannot sign in to the site with it). If the preview has no season yet, the first command starts a test season, like the test accounts do.
@@ -36,7 +38,7 @@ Bets can be `50`, `2.5k`, `half` or `all`, from the casino's minimum bet.
 
 After a command or a click the casino answered, the bot asks the casino for its news (`GET /api/discord/news`), at most once a minute, so the database is awake for it anyway: news never wakes it, and a channel nobody plays in gets none. Each post is from the last 15 minutes, and the bot posts the newest 5 at most, in one message, each in its own color.
 
-- **Chat drops** go up as a card with a **Grab** button. Anyone with the role can grab a share; the card names who did, counts grabs on the site too, and closes when the shares are gone, a newer drop lands or the season ends.
+- **Chat drops** go up as a card with a **Grab** button. Anyone with the role can grab a share; the card names who did, counts grabs on the site too (and two members grabbing at once), and closes when the shares are gone, a newer drop lands or the season ends.
 - **The site's news:** rank unlocks and rank-ups, the season's last day, and steals, big wins and big crimes by players on the site. A Discord player's own steal, round or income is not repeated: the bot already posted it.
 - On start the bot asks for open drops only, so a restart never posts old news again.
 

@@ -75,6 +75,7 @@ const FRANK = person('488888888888888888', 'Frank')
 const GINA = person('411111111111111111', 'Gina')
 const HUGO = person('422222222222222222', 'Hugo')
 const IVY = person('400000000000000001', 'Ivy')
+const JUNO = person('400000000000000002', 'Juno')
 const STRANGER = person('455555555555555555', 'Stranger', ['1299999999999999999'])
 
 /** The next cards the shoe deals, in order. */
@@ -364,6 +365,21 @@ describe('Deal again', () => {
     expect(again.answers).toEqual(['update', 'followUp'])
     expect(hand.buttons).toEqual([])
     expect(channel.last.text).toContain('Frank **16**\n## `8♠` `8♦`')
+  })
+
+  it('deals one hand for a double click', async () => {
+    const hand = await lostHand(JUNO)
+    stack('8s', '6h', '8d')
+    const before = channel.visible.length
+    const calls0 = calls.length
+    const first = channel.click(JUNO, hand, hand.button('Deal again'))
+    const second = channel.click(JUNO, hand, hand.button('Deal again'))
+    await Promise.all([bot.onInteraction(first.interaction), bot.onInteraction(second.interaction)])
+    expect(first.answers).toEqual(['update', 'followUp'])
+    expect(second.answers).toEqual(['deferUpdate'])
+    expect(calls.slice(calls0)).toEqual(['POST /api/discord/blackjack/deal'])
+    expect(channel.visible).toHaveLength(before + 1)
+    expect(channel.last.text).toContain('Juno **16**')
   })
 
   it('shows the bot typing while a slow casino deals, and never after the hand is up', async () => {
