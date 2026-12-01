@@ -131,6 +131,8 @@ export const WARM_PATH = '/api/discord/warm'
 export class Casino {
   /** When the last call finished: how long the casino sat idle before the next one. */
   private lastCallEndedAt: number | null = null
+  /** Calls the casino answered, refusals included: its database was awake for each. */
+  calls = 0
   private readonly url: string
   private readonly secret: string
   private readonly fetcher: Fetcher
@@ -182,12 +184,19 @@ export class Casino {
     }
   }
 
+  /** Joins in flight, by member: two calls at once for a new member join them once. */
+  private readonly joining = new Map<string, Promise<DiscordJoined>>()
+
   join(member: Member, sink?: CallSink): Promise<DiscordJoined> {
-    return this.send<DiscordJoined>('POST', '/api/discord/join', {
+    const already = this.joining.get(member.id)
+    if (already) return already
+    const joined = this.send<DiscordJoined>('POST', '/api/discord/join', {
       member,
       body: { username: member.username, displayName: member.displayName },
       sink,
-    })
+    }).finally(() => this.joining.delete(member.id))
+    this.joining.set(member.id, joined)
+    return joined
   }
 
   private async send<T>(method: 'GET' | 'POST', route: string, options: CallOptions): Promise<T> {
@@ -225,6 +234,7 @@ export class Casino {
         })
       }
       this.lastCallEndedAt = Date.now()
+      this.calls += 1
       options.sink?.record({
         ms: this.lastCallEndedAt - startedAt,
         serverMs: serverTiming(res.headers.get('server-timing')),

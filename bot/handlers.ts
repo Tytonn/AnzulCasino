@@ -1,68 +1,67 @@
 /**
- * What the bot does with a message or a button click in its channel.
+ * What the bot does with a message or a button click in its channel: it
+ * checks who is asking, reads the command, and hands it to the feature that
+ * plays it (bot/blackjack.ts, bot/economy.ts and the rest, through bot/kit.ts).
  *
  * - Only the one channel, and only members with the one role; everyone else
  *   is ignored (Tyton, Dec 1, 2026). A button pressed by someone without the
  *   role is acknowledged and nothing happens.
  * - Typed commands stay: the bot never deletes a member's message and never
- *   needs Manage Messages. .bj, .work and .bal answer in public and stay.
- *   Hints and refusals answer in public and delete themselves after a while;
- *   a refused button click answers only the member who pressed it.
- * - A hand plays on its message: each button edits it. A finished hand turns
- *   the dealer's cards one picture at a time (bot/views.ts, framesFor), and
- *   Deal again posts the next hand as a new message under it.
- * - A click is answered within Discord's 3 seconds: straight away with the
- *   new table when the casino answers in time, else Discord is told to wait
- *   and the table follows. A typed command the casino is slow to answer (a
- *   database waking up) shows the bot typing until its reply is in.
+ *   needs Manage Messages. Results answer in public and stay. Hints and
+ *   refusals answer in public and delete themselves after a while; a refused
+ *   button click answers only the member who pressed it.
+ * - A typed command the casino is slow to answer (a database waking up)
+ *   shows the bot typing until its reply is in.
+ * - Each command and click is timed into the casino's log (bot/timing.ts).
+ * - After a command or click the casino answered, news that rides on the
+ *   awake database may follow (bot/news.ts).
  */
-import { setTimeout as sleep } from 'node:timers/promises'
-
-import {
-  type APIContainerComponent,
-  type APIInteractionGuildMember,
-  type ButtonInteraction,
-  ComponentType,
-  type GuildMember,
-  type Interaction,
-  type Message,
-  MessageFlags,
-  type MessageReplyOptions,
-  type Typing,
+import type {
+  ButtonInteraction,
+  Interaction,
+  Message,
+  ModalSubmitInteraction,
+  Typing,
 } from 'discord.js'
+import { MessageFlags } from 'discord.js'
 
-import { COLD_AFTER_SECONDS, type DiscordBalance } from '../shared/features/discord.ts'
-import type { IncomeResponse } from '../shared/features/economy.ts'
-import type { BlackjackDetail, Move } from '../shared/games/blackjack.ts'
-import type { PlayResult, RoomState } from '../shared/rounds.ts'
-import { type Casino, CasinoError, type Member } from './casino.ts'
-import { parseCommand, PREFIX } from './commands.ts'
-import type { BotConfig } from './config.ts'
-import { type TimingLog, Trace } from './timing.ts'
+import { CONFIG } from '../shared/config.ts'
+import { COLD_AFTER_SECONDS, type DiscordHello } from '../shared/features/discord.ts'
+import { blackjack } from './blackjack.ts'
 import {
-  type ButtonAction,
-  balanceView,
-  type CardText,
-  framesFor,
-  helpText,
-  parseButtonId,
-  type Payload,
-  relativeTime,
-  tableView,
-  withoutButtons,
-  workView,
-} from './views.ts'
+  type CommandName,
+  DEFAULT_SETTINGS,
+  parseCommand,
+  type Settings,
+  settingsFrom,
+  SOON_KEYS,
+  type SoonName,
+} from './commands.ts'
+import { coinflip } from './coinflip.ts'
+import { economy } from './economy.ts'
+import { heist } from './heist.ts'
+import { help } from './help.ts'
+import {
+  type ButtonHandler,
+  clickerOf,
+  type CommandCall,
+  createKit,
+  type Deps,
+  type Feature,
+  hasRole,
+  memberOf,
+  type ModalHandler,
+  type PostChannel,
+} from './kit.ts'
+import { news } from './news.ts'
+import { roulette } from './roulette.ts'
+import { shop } from './shop.ts'
+import { standings } from './standings.ts'
+import { Trace } from './timing.ts'
+import type { Member } from './casino.ts'
 
-/** A click the casino has not answered by now is deferred, well inside Discord's 3 seconds. */
-export const DEFER_AFTER_MS = 1500
-/** How long a hint or a refusal stays before it deletes itself. .help stays three times as long. */
-export const HINT_MS = 20_000
-/**
- * A typed command the casino has not answered by now shows the bot typing.
- * After COLD_AFTER_SECONDS without a call, when the database may be asleep,
- * the bot shows it at once.
- */
-export const TYPING_AFTER_MS = 1000
+export { DEFER_AFTER_MS, HINT_MS, NEWS_EVERY_MS, TYPING_AFTER_MS, type Deps } from './kit.ts'
+
 /**
  * A member with the role who starts typing after this long without a call
  * gets the casino's function started (Casino.warm), at most once a minute.
@@ -78,530 +77,166 @@ export const WARM_AFTER_SECONDS = 60
  */
 export const KEEP_WARM_EVERY_MS = 5 * 60_000
 export const KEEP_WARM_FOR_SECONDS = 60 * 60
+/**
+ * The casino's settings (its command words, the smallest bet) are asked for
+ * again after a call, at most this often: an admin's rename reaches the
+ * channel within ten minutes of play, and never wakes the database.
+ */
+export const SETTINGS_EVERY_MS = 10 * 60_000
 
-export interface Deps {
-  config: BotConfig
-  casino: Casino
-  cards: CardText
-  timings: TimingLog
-  /** The smallest bet, for whether Deal again can be pressed. */
-  minBet: number
-  /** Waits between a hand's pictures. Tests skip the wait. */
-  pause?: (ms: number) => Promise<void>
-  /** How long a click waits for the casino before Discord is told to wait. */
-  deferAfterMs?: number
-  /** How long a hint stays. */
-  hintMs?: number
-  /** How long a typed command waits for the casino before the bot shows it is typing. */
-  typingAfterMs?: number
-}
-
-type Play = PlayResult<BlackjackDetail>
-
-/** Whether a member has the role, however Discord sent the member. */
-export function hasRole(
-  member: GuildMember | APIInteractionGuildMember | null,
-  roleId: string,
-): boolean {
-  if (!member) return false
-  return Array.isArray(member.roles)
-    ? member.roles.includes(roleId)
-    : (member as GuildMember).roles.cache.has(roleId)
-}
-
-function memberOf(member: GuildMember): Member {
-  return { id: member.id, username: member.user.username, displayName: member.displayName }
-}
-
-function clickerOf(interaction: ButtonInteraction): Member {
-  const member = interaction.member
-  const { user } = interaction
-  let displayName = user.globalName ?? user.username
-  if (member && 'displayName' in member && typeof member.displayName === 'string') {
-    displayName = member.displayName
-  } else if (member && 'nick' in member && member.nick) {
-    displayName = member.nick
-  }
-  return { id: user.id, username: user.username, displayName }
-}
-
-/** What the casino said no to, or why it did not answer, in words for the channel. */
-function refusalText(error: CasinoError): string {
-  if (error.refusal) return error.message
-  if (error.status === 401 || error.status === 403) {
-    console.error(`[casino] ${error.code}: ${error.message}`)
-    return 'The casino turned the bot away. Tyton can check the bot’s log.'
-  }
-  console.error(`[casino] ${error.code}: ${error.message}`, error.extra)
-  return 'The casino did not answer. Try again in a moment.'
-}
-
-/** The casino's code for the timing log. */
-function codeOf(error: CasinoError): string {
-  return /^[a-z_]{1,40}$/.test(error.code) ? error.code : 'casino_error'
-}
-
-/** Where a hand's pictures go: a reply to a typed command, or the message a button is on. */
-interface Surface {
-  /** Shows the first picture; returns Discord's timestamp on it. */
-  first(payload: Payload): Promise<number>
-  /** Shows a later picture on the same message; returns its timestamp. */
-  next(payload: Payload): Promise<number>
-}
-
-function replySurface(send: (payload: Payload) => Promise<Message>): Surface {
-  let sent: Message | null = null
-  return {
-    async first(payload) {
-      sent = await send(payload)
-      return sent.createdTimestamp
-    },
-    async next(payload) {
-      if (!sent) throw new Error('No reply to edit yet')
-      const edited = await sent.edit(payload)
-      return edited.editedTimestamp ?? Date.now()
-    },
-  }
-}
-
-/** The answer to a click, deferred only when the casino is slow. */
-class Click {
-  readonly interaction: ButtonInteraction
-  private deferring: Promise<unknown> | null = null
-  private readonly timer: ReturnType<typeof setTimeout>
-
-  constructor(interaction: ButtonInteraction, trace: Trace, deferAfterMs: number) {
-    this.interaction = interaction
-    this.timer = setTimeout(() => {
-      trace.deferred = true
-      this.deferring = interaction.deferUpdate().catch((error: unknown) => {
-        console.error('[discord] could not defer a click', error)
-      })
-    }, deferAfterMs)
-  }
-
-  /** Stops the timer that would tell Discord to wait. */
-  stopTimer() {
-    clearTimeout(this.timer)
-  }
-
-  /** Shows the new table on the message the button is on. */
-  async show(payload: Payload): Promise<number> {
-    this.stopTimer()
-    if (this.deferring) {
-      await this.deferring
-      const edited = await this.interaction.editReply(payload)
-      return edited.editedTimestamp ?? Date.now()
-    }
-    const answer = await this.interaction.update({ ...payload, withResponse: true })
-    return answer.resource?.message?.editedTimestamp ?? Date.now()
-  }
-
-  async edit(payload: Payload): Promise<number> {
-    const edited = await this.interaction.editReply(payload)
-    return edited.editedTimestamp ?? Date.now()
-  }
-
-  /** Tells only the member who clicked, and leaves the message as it was. */
-  async notice(content: string): Promise<number> {
-    this.stopTimer()
-    if (this.deferring) await this.deferring
-    if (this.interaction.deferred || this.interaction.replied) {
-      const sent = await this.interaction.followUp({ content, flags: MessageFlags.Ephemeral })
-      return sent.createdTimestamp
-    }
-    const answer = await this.interaction.reply({
-      content,
-      flags: MessageFlags.Ephemeral,
-      withResponse: true,
-    })
-    return answer.resource?.message?.createdTimestamp ?? Date.now()
-  }
-
-  /** Acknowledges the click and changes nothing. */
-  async ignore(): Promise<void> {
-    this.stopTimer()
-    if (this.deferring) await this.deferring
-    else await this.interaction.deferUpdate()
-  }
-
-  surface(): Surface {
-    return { first: (payload) => this.show(payload), next: (payload) => this.edit(payload) }
-  }
-}
-
-/** The new hand after Deal again: a message of its own under the old one. */
-function followUpSurface(interaction: ButtonInteraction): Surface {
-  let sent: Message | null = null
-  return {
-    async first(payload) {
-      sent = await interaction.followUp(payload)
-      return sent.createdTimestamp
-    },
-    async next(payload) {
-      if (!sent) throw new Error('No hand to edit yet')
-      const edited = await interaction.editReply({ ...payload, message: sent })
-      return edited.editedTimestamp ?? Date.now()
-    },
-  }
+/** What a game still to come is called: "Russian roulette". */
+function soonLabel(game: SoonName): string {
+  return CONFIG[SOON_KEYS[game]].label
 }
 
 export function createHandlers(deps: Deps) {
-  const { config, casino, timings } = deps
-  const pause = deps.pause ?? ((ms: number) => sleep(ms))
-  const deferAfterMs = deps.deferAfterMs ?? DEFER_AFTER_MS
-  const hintMs = deps.hintMs ?? HINT_MS
-  const typingAfterMs = deps.typingAfterMs ?? TYPING_AFTER_MS
-  /** Rounds with a click on its way, so a double click plays one move. */
-  const busy = new Set<number>()
-  /** Members whose Deal again is on its way, so a double click deals one hand. */
-  const dealing = new Set<string>()
-  /**
-   * Waits on the casino that will end in a new post, by the id of the
-   * message or click that asked: the timer that shows the bot typing.
-   */
-  const typing = new Map<string, ReturnType<typeof setTimeout>>()
-
-  /** Shows the bot typing in the channel if the casino is slow to answer. */
-  function typeIfSlow(
-    id: string,
-    channel: { sendTyping(): Promise<unknown> } | null,
-    afterMs = typingAfterMs,
-  ) {
-    const timer = setTimeout(() => {
-      typing.delete(id)
-      channel?.sendTyping().catch(() => undefined)
-    }, afterMs)
-    typing.set(id, timer)
-  }
-
-  function stopTyping(id: string) {
-    clearTimeout(typing.get(id))
-    typing.delete(id)
-  }
-
-  /** Answers a typed command. Typing stops first: a reply in the channel ends the wait. */
-  function reply(message: Message, options: MessageReplyOptions): Promise<Message> {
-    stopTyping(message.id)
-    return message.reply({ ...options, failIfNotExists: false })
-  }
-
-  /**
-   * Plays out a hand's pictures on a surface, then logs the timing. `again`
-   * shows a hand as it stands now, in one picture, with nothing replayed.
-   */
-  async function showHand(
-    surface: Surface,
-    play: Play,
-    owner: Member,
-    move: Move | 'deal',
-    trace: Trace,
-    options: { note?: string; again?: boolean } = {},
-  ): Promise<void> {
-    const { note } = options
-    const all = framesFor(play.round, move)
-    const frames = options.again ? all.slice(-1) : all
-    let answeredAt = 0
-    let lastAt: number | null = null
-    // A picture is due its pause after the one before it was sent, so the
-    // time Discord takes to show one comes out of the pause, not on top of it.
-    let dueAt = 0
-    for (const [index, frame] of frames.entries()) {
-      if (index > 0) await pause(Math.max(0, dueAt - Date.now()))
-      const sentAt = Date.now()
-      const payload = tableView({
-        round: play.round,
-        balance: play.wallet.balance,
-        name: owner.displayName,
-        ownerId: owner.id,
-        cards: deps.cards,
-        minBet: deps.minBet,
-        frame,
-        move,
-        note: index === 0 || frame.final ? note : undefined,
-      })
-      if (index === 0) answeredAt = await surface.first(payload)
-      else lastAt = await surface.next(payload)
-      dueAt = sentAt + frame.pauseMs
+  const { config, casino } = deps
+  const settingsEvery =
+    deps.settingsEveryMs === undefined ? SETTINGS_EVERY_MS : deps.settingsEveryMs
+  let settings: Settings = { ...DEFAULT_SETTINGS, minBet: deps.minBet }
+  const kit = createKit(deps, () => settings)
+  const features: Feature[] = [
+    blackjack(kit),
+    roulette(kit),
+    coinflip(kit),
+    economy(kit),
+    heist(kit),
+    standings(kit),
+    shop(kit),
+    help(kit),
+    news(kit),
+  ]
+  const commands = new Map<CommandName, (call: CommandCall) => Promise<void>>()
+  const buttons = new Map<string, ButtonHandler>()
+  const modals = new Map<string, ModalHandler>()
+  for (const feature of features) {
+    for (const [name, run] of Object.entries(feature.commands ?? {})) {
+      if (run) commands.set(name as CommandName, run)
     }
-    timings.add(trace.sample(answeredAt, lastAt))
-  }
-
-  /** A hint or a refusal in public, gone after a while. Never deletes the member's message. */
-  async function hint(message: Message, content: string, ms = hintMs): Promise<number> {
-    try {
-      const sent = await reply(message, { content })
-      setTimeout(() => void sent.delete().catch(() => undefined), ms).unref()
-      return sent.createdTimestamp
-    } catch (error) {
-      console.error('[discord] could not send a hint', error)
-      return Date.now()
+    for (const [prefix, handler] of Object.entries(feature.buttons ?? {})) {
+      buttons.set(prefix, handler)
     }
-  }
-
-  /**
-   * One of the member's hands as the table has it now, with their balance:
-   * the open one, or a given one that ended in the last few minutes (the
-   * room lists both). Null when the table has neither.
-   */
-  async function findHand(
-    member: Member,
-    trace: Trace,
-    which: (round: Play['round']) => boolean,
-  ): Promise<Play | null> {
-    const [mine, room] = await Promise.all([
-      casino.call<DiscordBalance>('GET', '/api/discord/balance', { member, sink: trace }),
-      casino.call<RoomState<BlackjackDetail>>('GET', '/api/blackjack/room', {
-        member,
-        sink: trace,
-      }),
-    ])
-    const round = room.rounds.find((r) => r.userId === mine.userId && which(r))
-    return round
-      ? {
-          round,
-          wallet: { seasonId: 0, balance: mine.balance, vault: mine.vault, version: 0 },
-        }
-      : null
-  }
-
-  /**
-   * The member already has a hand going (maybe from the site, or a message
-   * scrolled away): posts it again with its buttons. A hand left idle past
-   * the casino's limit has stood by now, and then the new one is dealt.
-   */
-  function openHand(member: Member, trace: Trace): Promise<Play | null> {
-    return findHand(member, trace, (round) => round.status === 'open')
-  }
-
-  async function deal(surface: Surface, member: Member, bet: string, key: string, trace: Trace) {
-    const call = () =>
-      casino.call<Play>('POST', '/api/blackjack/deal', {
-        member,
-        body: { bet },
-        key,
-        sink: trace,
-      })
-    try {
-      await showHand(surface, await call(), member, 'deal', trace)
-    } catch (error) {
-      if (!(error instanceof CasinoError && error.code === 'round_open')) throw error
-      const open = await openHand(member, trace)
-      if (open) {
-        trace.outcome = 'round_open'
-        await showHand(surface, open, member, 'deal', trace, {
-          note: 'You still have this hand going.',
-          again: true,
-        })
-      } else {
-        await showHand(surface, await call(), member, 'deal', trace)
-      }
-    }
-  }
-
-  async function blackjackCommand(message: Message, member: Member, args: string) {
-    if (!args) {
-      await hint(
-        message,
-        `Type a bet after ${PREFIX}bj, like ${PREFIX}bj 100, ${PREFIX}bj half or ${PREFIX}bj all.`,
-      )
-      return
-    }
-    const trace = new Trace('command', 'bj', message.id)
-    try {
-      const surface = replySurface((payload) => reply(message, payload))
-      await deal(surface, member, args, `dc-${message.id}`, trace)
-    } catch (error) {
-      if (!(error instanceof CasinoError)) throw error
-      trace.outcome = codeOf(error)
-      timings.add(trace.sample(await hint(message, refusalText(error))))
-    }
-  }
-
-  async function workCommand(message: Message, member: Member) {
-    const trace = new Trace('command', 'work', message.id)
-    try {
-      const done = await casino.call<IncomeResponse>('POST', '/api/economy/work', {
-        member,
-        body: {},
-        key: `dc-${message.id}`,
-        sink: trace,
-      })
-      const sent = await reply(
-        message,
-        workView(done.result, done.wallet.balance, member.displayName),
-      )
-      timings.add(trace.sample(sent.createdTimestamp))
-    } catch (error) {
-      if (!(error instanceof CasinoError)) throw error
-      trace.outcome = codeOf(error)
-      const readyAt = error.extra.readyAt
-      const words =
-        error.code === 'cooldown' && typeof readyAt === 'string'
-          ? `Work is ready again ${relativeTime(readyAt)}.`
-          : refusalText(error)
-      timings.add(trace.sample(await hint(message, words)))
-    }
-  }
-
-  async function balanceCommand(message: Message, member: Member) {
-    const trace = new Trace('command', 'bal', message.id)
-    try {
-      const view = await casino.call<DiscordBalance>('GET', '/api/discord/balance', {
-        member,
-        sink: trace,
-      })
-      const sent = await reply(message, balanceView(view))
-      timings.add(trace.sample(sent.createdTimestamp))
-    } catch (error) {
-      if (!(error instanceof CasinoError)) throw error
-      trace.outcome = codeOf(error)
-      timings.add(trace.sample(await hint(message, refusalText(error))))
+    for (const [prefix, handler] of Object.entries(feature.modals ?? {})) {
+      modals.set(prefix, handler)
     }
   }
 
   async function onMessage(message: Message): Promise<void> {
-    if (message.author.bot || message.channelId !== config.channelId || !message.inGuild()) return
-    const parsed = parseCommand(message.content)
+    if (message.channelId !== config.channelId) return
+    for (const feature of features) feature.seen?.(message)
+    if (message.author.bot || !message.inGuild()) return
+    const parsed = parseCommand(message.content, settings)
     if (parsed.kind === 'ignore') return
     const guildMember =
       message.member ?? (await message.guild.members.fetch(message.author.id).catch(() => null))
     if (!guildMember || !hasRole(guildMember, config.roleId)) return
+    const { prefix } = settings
     if (parsed.kind === 'unknown') {
-      await hint(message, `There is no ${PREFIX}${parsed.word}. Did you mean ${parsed.suggestion}?`)
+      await kit.hint(
+        message,
+        `There is no ${prefix}${parsed.word}. Did you mean ${parsed.suggestion}?`,
+      )
       return
     }
+    if (parsed.kind === 'soon') {
+      await kit.hint(
+        message,
+        `${soonLabel(parsed.game)} is not open yet. Type ${prefix}${settings.words.help[0] ?? 'help'} to see what plays here.`,
+      )
+      return
+    }
+    const run = commands.get(parsed.command)
+    if (!run) return
     const member = memberOf(guildMember)
     const quiet = casino.quietSeconds()
     const mayBeAsleep = quiet === null || quiet >= COLD_AFTER_SECONDS
-    typeIfSlow(message.id, message.channel, mayBeAsleep ? 0 : typingAfterMs)
+    kit.typeIfSlow(message.id, message.channel, mayBeAsleep ? 0 : kit.typingAfterMs)
+    const callsBefore = casino.calls
     try {
-      switch (parsed.command) {
-        case 'bj':
-          return await blackjackCommand(message, member, parsed.args)
-        case 'work':
-          return await workCommand(message, member)
-        case 'bal':
-          return await balanceCommand(message, member)
-        case 'help':
-          await hint(message, helpText(PREFIX, deps.minBet), hintMs * 3)
-          return
-      }
+      await run({
+        message,
+        member,
+        args: parsed.args,
+        called: `${prefix}${parsed.word}`,
+        trace: new Trace('command', parsed.command, message.id),
+      })
     } finally {
-      stopTyping(message.id)
+      kit.stopTyping(message.id)
+    }
+    if (casino.calls > callsBefore) answered(message.channel, member)
+  }
+
+  /** The casino answered, so its database is awake: news that rides on a call costs nothing now. */
+  function answered(channel: PostChannel | null, member: Member): void {
+    if (settingsEvery !== null && Date.now() - settingsAt >= settingsEvery) {
+      hello().catch((error: unknown) => {
+        console.error('[casino] could not read the settings; keeping the last', error)
+      })
+    }
+    if (!channel) return
+    for (const feature of features) {
+      try {
+        feature.afterCall?.(channel, member)
+      } catch (error) {
+        console.error('[bot] after a call', error)
+      }
     }
   }
 
-  async function moveClick(
-    interaction: ButtonInteraction,
-    action: ButtonAction & { kind: 'move' },
-  ) {
-    const trace = new Trace('button', action.move, interaction.id)
-    const click = new Click(interaction, trace, deferAfterMs)
-    if (busy.has(action.roundId)) {
-      await click.ignore()
-      return
-    }
-    busy.add(action.roundId)
-    const member = clickerOf(interaction)
-    try {
-      const play = await casino.call<Play>('POST', '/api/blackjack/move', {
-        member,
-        body: { move: action.move, roundId: action.roundId, steps: action.steps },
-        key: `dc-${interaction.id}`,
-        sink: trace,
-      })
-      await showHand(click.surface(), play, member, action.move, trace)
-    } catch (error) {
-      if (!(error instanceof CasinoError)) throw error
-      trace.outcome = codeOf(error)
-      if (['stale_move', 'no_round', 'round_closed'].includes(error.code)) {
-        // The hand moved on (played on the site, clicked twice, or stood by
-        // the table while idle): show it on this message as it is now.
-        const now = await findHand(member, trace, (round) => round.id === action.roundId).catch(
-          () => null,
-        )
-        if (now) {
-          await showHand(click.surface(), now, member, 'deal', trace, { again: true })
-          return
-        }
-        timings.add(trace.sample(await click.notice('That hand is over. Deal a new one.')))
+  /** The channel a click came from, if the bot can post in it. */
+  function channelOf(interaction: ButtonInteraction | ModalSubmitInteraction): PostChannel | null {
+    const channel = interaction.channel
+    return channel?.isSendable() ? channel : null
+  }
+
+  async function onInteraction(interaction: Interaction): Promise<void> {
+    if (interaction.isModalSubmit()) {
+      const parts = interaction.customId.split(':')
+      const handler = modals.get(parts[0] ?? '')
+      if (!handler) return
+      if (
+        interaction.channelId !== config.channelId ||
+        !hasRole(interaction.member, config.roleId)
+      ) {
+        await interaction.deferUpdate()
         return
       }
-      timings.add(trace.sample(await click.notice(refusalText(error))))
-    } finally {
-      click.stopTimer()
-      busy.delete(action.roundId)
+      const clicker = clickerOf(interaction)
+      const callsBefore = casino.calls
+      await handler.run({
+        interaction,
+        clicker,
+        parts,
+        trace: (name) => new Trace('button', name, interaction.id),
+      })
+      if (casino.calls > callsBefore) answered(channelOf(interaction), clicker)
+      return
     }
-  }
-
-  async function againClick(
-    interaction: ButtonInteraction,
-    action: ButtonAction & { kind: 'again' },
-  ) {
-    const trace = new Trace('button', 'again', interaction.id)
-    const member = clickerOf(interaction)
-    if (dealing.has(member.id)) {
+    if (!interaction.isButton()) return
+    const parts = interaction.customId.split(':')
+    const handler = buttons.get(parts[0] ?? '')
+    if (!handler) return
+    if (interaction.channelId !== config.channelId || !hasRole(interaction.member, config.roleId)) {
       await interaction.deferUpdate()
       return
     }
-    dealing.add(member.id)
-    const before = interaction.message.components
-      .map((component) => component.toJSON())
-      .filter((json): json is APIContainerComponent => json.type === ComponentType.Container)
-    // The old hand keeps its result and loses its button at once, while the
-    // casino deals the next one, which then waits only for the slower of the two.
-    const stripped = interaction.update(withoutButtons(before))
-    stripped.catch(() => undefined)
-    const { channel } = interaction
-    typeIfSlow(interaction.id, channel && 'sendTyping' in channel ? channel : null)
-    let shownOn: Surface | null = null
-    const surface: Surface = {
-      async first(payload) {
-        stopTyping(interaction.id)
-        const answered = await stripped.then(
-          () => true,
-          (error: unknown) => {
-            console.error('[discord] could not answer a Deal again click', error)
-            return false
-          },
-        )
-        // Discord takes no answer to a click it has given up on, but the hand
-        // is dealt: it goes up as a reply under the old one, which loses its
-        // button by an ordinary edit.
-        if (!answered) {
-          void interaction.message.edit(withoutButtons(before)).catch(() => undefined)
-        }
-        shownOn = answered
-          ? followUpSurface(interaction)
-          : replySurface((shown) => interaction.message.reply({ ...shown, failIfNotExists: false }))
-        return shownOn.first(payload)
-      },
-      next(payload) {
-        if (!shownOn) throw new Error('No hand to edit yet')
-        return shownOn.next(payload)
-      },
+    const owner = handler.ownerOf?.(parts) ?? null
+    if (owner && interaction.user.id !== owner) {
+      await interaction.reply({
+        content: handler.notYours?.(owner) ?? `That is <@${owner}>’s.`,
+        flags: MessageFlags.Ephemeral,
+      })
+      return
     }
-    try {
-      await deal(surface, member, String(action.bet), `dc-${interaction.id}`, trace)
-    } catch (error) {
-      stopTyping(interaction.id)
-      await stripped.catch(() => undefined)
-      if (!interaction.replied) throw error
-      // No new hand to show: the old one gets its button back.
-      await interaction
-        .editReply({ flags: MessageFlags.IsComponentsV2, components: before })
-        .catch(() => undefined)
-      if (!(error instanceof CasinoError)) throw error
-      trace.outcome = codeOf(error)
-      const sent = await interaction
-        .followUp({ content: refusalText(error), flags: MessageFlags.Ephemeral })
-        .catch(() => null)
-      timings.add(trace.sample(sent?.createdTimestamp ?? Date.now()))
-    } finally {
-      stopTyping(interaction.id)
-      dealing.delete(member.id)
-    }
+    const clicker = clickerOf(interaction)
+    const callsBefore = casino.calls
+    await handler.run({
+      interaction,
+      clicker,
+      parts,
+      trace: (name) => new Trace('button', name, interaction.id),
+    })
+    if (casino.calls > callsBefore) answered(channelOf(interaction), clicker)
   }
 
   /** When the bot last started the casino's function for someone typing. */
@@ -638,24 +273,29 @@ export function createHandlers(deps: Deps) {
     void casino.warm()
   }
 
-  async function onInteraction(interaction: Interaction): Promise<void> {
-    if (!interaction.isButton()) return
-    const action = parseButtonId(interaction.customId)
-    if (!action) return
-    if (interaction.channelId !== config.channelId || !hasRole(interaction.member, config.roleId)) {
-      await interaction.deferUpdate()
-      return
-    }
-    if (interaction.user.id !== action.ownerId) {
-      await interaction.reply({
-        content: `That is <@${action.ownerId}>’s hand. Deal your own with ${PREFIX}bj 100.`,
-        flags: MessageFlags.Ephemeral,
-      })
-      return
-    }
-    if (action.kind === 'move') await moveClick(interaction, action)
-    else await againClick(interaction, action)
+  /** Takes the casino's command words and settings, as it last told the bot. */
+  function useSettings(next: Settings): void {
+    settings = next
   }
 
-  return { onMessage, onInteraction, onTyping, keepWarm }
+  /** When the bot last asked for the casino's settings. */
+  let settingsAt = 0
+
+  /** Asks the casino how it is set up, and takes its settings. */
+  async function hello(): Promise<DiscordHello> {
+    settingsAt = Date.now()
+    const said = await casino.call<DiscordHello>('GET', '/api/discord/hello', { member: null })
+    useSettings(settingsFrom(said.settings))
+    return said
+  }
+
+  return {
+    onMessage,
+    onInteraction,
+    onTyping,
+    keepWarm,
+    hello,
+    useSettings,
+    settings: () => settings,
+  }
 }

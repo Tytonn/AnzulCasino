@@ -16,9 +16,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@netlify/functions'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { cardAsText } from '../../../bot/cards.ts'
 import { Casino } from '../../../bot/casino.ts'
 import type { BotConfig } from '../../../bot/config.ts'
+import { textEmojis } from '../../../bot/emojis.ts'
 import { createHandlers } from '../../../bot/handlers.ts'
 import { TimingLog } from '../../../bot/timing.ts'
 import { parseButtonId, PAUSE } from '../../../bot/views.ts'
@@ -125,7 +125,17 @@ const config: BotConfig = {
   channelId: CHANNEL,
   roleId: ROLE,
 }
-const deps = { config, casino, cards: cardAsText, timings, minBet: 10, hintMs: HINT_MS }
+const deps = {
+  config,
+  casino,
+  emojis: textEmojis,
+  timings,
+  minBet: 10,
+  hintMs: HINT_MS,
+  // News and the settings have their own tests (bot-features.test.ts): here, every call is a command's.
+  newsEveryMs: null,
+  settingsEveryMs: null,
+}
 const bot = createHandlers({ ...deps, pause: async () => undefined })
 
 let channel: Channel
@@ -527,12 +537,12 @@ describe('work, balance and hints', () => {
     await bot.onMessage(work)
     const paid = channel.last
     expect(paid.text).toMatch(
-      /^\*\*Bob\*\* .+ \*\*\+\d+\*\*\n-# Work again <t:\d+:R> · Balance [\d,]+$/,
+      /^\*\*Bob\*\* .+ \*\*\+\d+\*\*\n-# 💼 Work again <t:\d+:R> · Balance [\d,]+$/,
     )
 
     await bot.onMessage(channel.type(BOB, '.w'))
     const cooldown = channel.last
-    expect(cooldown.text).toMatch(/^Work is ready again <t:\d+:R>\.$/)
+    expect(cooldown.text).toMatch(/^💼 Work is ready again <t:\d+:R>\.$/)
 
     await bot.onMessage(channel.type(BOB, '.bal'))
     const balance = channel.last

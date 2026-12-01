@@ -1,28 +1,14 @@
 /**
- * What the bot posts, as Discord's Components V2: a container with a colored
- * bar, text, a divider and buttons. Pure functions from what the casino
- * answered to a message, so the unit tests read them directly.
+ * Blackjack as the bot posts it: the table, a hand's pictures as the dealer's
+ * cards turn, and the buttons that play it. Pure functions from what the
+ * casino answered to a message, so the unit tests read them directly.
  *
- * Cards are the bot's own emojis (bot/cards.ts), on heading lines so they
- * show larger. Names are escaped, so a name like **x** stays a name, and
- * the client sends every message without mentions (bot/main.ts).
+ * Cards are the bot's own emojis (bot/emojis.ts), on heading lines so they
+ * show larger.
  */
-import {
-  type APIActionRowComponent,
-  type APIButtonComponentWithCustomId,
-  type APIComponentInContainer,
-  type APIContainerComponent,
-  ButtonStyle,
-  ComponentType,
-  escapeMarkdown,
-  MessageFlags,
-  SeparatorSpacingSize,
-} from 'discord.js'
+import { ButtonStyle, ComponentType, type APIComponentInContainer } from 'discord.js'
 
-import { retellLine } from '../shared/chat.ts'
-import { chipCount, formatChips } from '../shared/chips.ts'
-import type { DiscordBalance } from '../shared/features/discord.ts'
-import type { IncomeResult } from '../shared/features/economy.ts'
+import { formatChips } from '../shared/chips.ts'
 import {
   type BlackjackDetail,
   type Card,
@@ -37,67 +23,10 @@ import {
   totalLabel,
 } from '../shared/games/blackjack.ts'
 import type { RoundView } from '../shared/rounds.ts'
-import { isTier, TIER_LABELS } from '../shared/tiers.ts'
-
-/** The site's colors (src/theme/midnight.css): the accent, gold for wins, red for losses, muted. */
-export const ACCENT = { play: 0x7c6cff, win: 0xf5c542, loss: 0xff5263, even: 0xa0a8b8 } as const
-
-/** A message the bot sends or edits: one container, flagged as Components V2. */
-export interface Payload {
-  flags: MessageFlags.IsComponentsV2
-  components: APIContainerComponent[]
-}
+import { ACCENT, container, divider, type Payload, plainName, row, text } from './ui.ts'
 
 /** How a card is drawn: its emoji, or text when the emoji is missing. */
 export type CardText = (card: Card | 'back') => string
-
-/** A name as Discord shows it, with nothing in it read as Markdown. */
-export function plainName(name: string): string {
-  return escapeMarkdown(name, {
-    bulletedList: true,
-    heading: true,
-    maskedLink: true,
-    numberedList: true,
-  })
-    .replace(/[<>@]/g, (c) => `\\${c}`)
-    .replace(/^-#/, '\\-#')
-}
-
-/** 1st, 2nd, 3rd, 11th. */
-export function ordinal(n: number): string {
-  const tens = n % 100
-  if (tens >= 11 && tens <= 13) return `${n}th`
-  return `${n}${n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`
-}
-
-/** A time Discord counts down live in every reader's own time zone: "in 4 minutes". */
-export function relativeTime(iso: string): string {
-  return `<t:${Math.ceil(Date.parse(iso) / 1000)}:R>`
-}
-
-const text = (content: string): APIComponentInContainer => ({
-  type: ComponentType.TextDisplay,
-  content,
-})
-
-const divider: APIComponentInContainer = {
-  type: ComponentType.Separator,
-  divider: true,
-  spacing: SeparatorSpacingSize.Small,
-}
-
-function container(accent: number, components: APIComponentInContainer[]): Payload {
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: [{ type: ComponentType.Container, accent_color: accent, components }],
-  }
-}
-
-function row(
-  buttons: APIButtonComponentWithCustomId[],
-): APIActionRowComponent<APIButtonComponentWithCustomId> {
-  return { type: ComponentType.ActionRow, components: buttons }
-}
 
 // ---------------------------------------------------------------- blackjack
 
@@ -346,55 +275,4 @@ export function tableView(input: TableInput): Payload {
     )
   }
   return container(ACCENT.play, parts)
-}
-
-/** The same message with its buttons taken off, such as an old hand once Deal again is pressed. */
-export function withoutButtons(components: readonly APIContainerComponent[]): Payload {
-  return {
-    flags: MessageFlags.IsComponentsV2,
-    components: components.map((c) => ({
-      ...c,
-      components: c.components.filter((part) => part.type !== ComponentType.ActionRow),
-    })),
-  }
-}
-
-// ---------------------------------------------------------------- work and balance
-
-/** A work result as the room reads it: "**Tyton** parked cars for the high rollers. **+4**". */
-export function workView(result: IncomeResult, balance: number, name: string): Payload {
-  const marker = '\u0001'
-  const told = retellLine(result.line, marker)
-  const bold = `**${plainName(name)}**`
-  const line = told.includes(marker)
-    ? told.split(marker).join(bold)
-    : `${bold} · ${escapeMarkdown(result.line)}`
-  return container(ACCENT.win, [
-    text(`${line} **+${formatChips(result.amount)}**`),
-    text(`-# Work again ${relativeTime(result.readyAt)} · Balance ${formatChips(balance)}`),
-  ])
-}
-
-/** .bal: the wallet, the vault, the rank bought and the place on the leaderboard. */
-export function balanceView(view: DiscordBalance): Payload {
-  const tier = isTier(view.tier) ? TIER_LABELS[view.tier] : view.tier
-  const season = view.season.over
-    ? `${plainName(view.season.name)} has ended`
-    : `${plainName(view.season.name)} ends ${relativeTime(view.season.endsAt)}`
-  return container(ACCENT.win, [
-    text(`**${plainName(view.displayName)}** has **${chipCount(view.balance)}**`),
-    text(
-      `-# Vault ${formatChips(view.vault)} · ${tier} rank · ${ordinal(view.place)} of ${view.players} · ${season}`,
-    ),
-  ])
-}
-
-/** .help, in plain text. */
-export function helpText(prefix: string, minBet: number): string {
-  return [
-    '**Anzul Casino** plays here:',
-    `\`${prefix}bj 100\` deals a hand of blackjack for 100 chips. Bets can be \`half\`, \`all\` or \`2.5k\`, from ${chipCount(minBet)}.`,
-    `\`${prefix}work\` earns a few chips, then waits out its cooldown.`,
-    `\`${prefix}bal\` shows your chips, vault, rank and place.`,
-  ].join('\n')
 }

@@ -1,10 +1,11 @@
 /**
  * A stand-in for the Discord the bot sees: just enough of discord.js for
  * bot/handlers.ts. Members have roles, typed messages get replies, and
- * button clicks follow Discord's rules for answering: one answer to a click
- * (an update, a reply, or a deferral), then only edits and follow-ups. It
- * keeps everything the bot posts, so a test reads the channel as a member
- * would, and it throws if the bot deletes a member's message.
+ * button clicks and forms follow Discord's rules for answering: one answer
+ * to a click (an update, a reply, a form, or a deferral), then only edits
+ * and follow-ups. It keeps everything the bot posts, so a test reads the
+ * channel as a member would, and it throws if the bot deletes a member's
+ * message.
  */
 import type { Interaction, Message, Typing } from 'discord.js'
 import { ComponentType, MessageFlags } from 'discord.js'
@@ -142,6 +143,15 @@ export class Channel {
     this.events.push('typing')
   }
 
+  isSendable() {
+    return true
+  }
+
+  /** The bot posts a message of its own here, answering nobody. */
+  async send(options: any): Promise<Posted> {
+    return this.post(options)
+  }
+
   post(options: any, onlyFor: string | null = null, replyTo: string | null = null): Posted {
     const posted = new Posted(this, shownFrom(options), onlyFor, replyTo)
     this.posts.push(posted)
@@ -199,6 +209,12 @@ export class Channel {
   click(person: Person, message: Posted, button: any): FakeClick {
     return new FakeClick(this, person, message, button.custom_id as string)
   }
+
+  /** A member fills in the form a click opened, and sends it. */
+  submit(click: FakeClick, values: Record<string, string>): FakeSubmit {
+    if (!click.modal) throw new Error('That click opened no form')
+    return new FakeSubmit(this, click.person, click.message, click.modal.custom_id, values)
+  }
 }
 
 function guildMember(person: Person) {
@@ -228,6 +244,10 @@ export class FakeClick {
   expired = false
   /** Discord holds an update to the message until this settles: a slow round trip. */
   holdUpdate: (() => Promise<void>) | null = null
+  /** The form the bot opened, as it sent it. */
+  modal: any = null
+  /** The message a deferred reply stands for, until the bot edits it. */
+  private deferredReply: Posted | null = null
 
   constructor(channel: Channel, person: Person, message: Posted, customId: string) {
     this.channel = channel
@@ -242,6 +262,10 @@ export class FakeClick {
 
   isButton() {
     return true
+  }
+
+  isModalSubmit() {
+    return false
   }
 
   get channelId() {
@@ -282,6 +306,22 @@ export class FakeClick {
     return {}
   }
 
+  /** "The bot is thinking…", for everyone or only the member. */
+  async deferReply(options: any = {}) {
+    this.first(isEphemeral(options) ? 'deferReply (only them)' : 'deferReply')
+    this.deferredReply = this.channel.post(
+      { content: 'thinking…' },
+      isEphemeral(options) ? this.person.id : null,
+    )
+    this.deferred = true
+    return {}
+  }
+
+  async showModal(modal: any) {
+    this.first('showModal')
+    this.modal = structuredClone(modal)
+  }
+
   async reply(options: any) {
     this.first(isEphemeral(options) ? 'reply (only them)' : 'reply')
     const posted = this.channel.post(options, isEphemeral(options) ? this.person.id : null)
@@ -291,7 +331,7 @@ export class FakeClick {
 
   async editReply(options: any) {
     this.later('editReply')
-    const target: Posted = options.message ?? this.message
+    const target: Posted = options.message ?? this.deferredReply ?? this.message
     await target.edit(options)
     this.replied = true
     return target
@@ -301,5 +341,35 @@ export class FakeClick {
     this.later(isEphemeral(options) ? 'followUp (only them)' : 'followUp')
     this.replied = true
     return this.channel.post(options, isEphemeral(options) ? this.person.id : null)
+  }
+}
+
+/** A form a member sent: the click's rules, with what they typed in it. */
+export class FakeSubmit extends FakeClick {
+  readonly fields: { getTextInputValue(id: string): string }
+
+  constructor(
+    channel: Channel,
+    person: Person,
+    message: Posted,
+    customId: string,
+    values: Record<string, string>,
+  ) {
+    super(channel, person, message, customId)
+    this.fields = {
+      getTextInputValue: (id: string) => {
+        const value = values[id]
+        if (value === undefined) throw new Error(`No field ${id} on the form`)
+        return value
+      },
+    }
+  }
+
+  override isButton() {
+    return false
+  }
+
+  override isModalSubmit() {
+    return true
   }
 }

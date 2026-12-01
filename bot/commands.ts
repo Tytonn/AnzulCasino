@@ -1,42 +1,95 @@
 /**
  * Reading a typed command, as the site's message box does
  * (src/shell/stream/commands.ts): the prefix and a word make a command, so
- * "..." and ".5" stay chat. The words are the site's defaults from
- * shared/config.ts (.bj and .blackjack, .work and .w, .bal and .balance), and
- * .help. A word one letter off a command gets a hint; anything else is left
- * alone, since it may be another bot's.
+ * "..." and ".5" stay chat. Each command's words are its setting in the
+ * casino (shared/config.ts, command_*), so an admin's rename reaches Discord
+ * too: the bot starts with the defaults and takes the casino's words when it
+ * hears them (bot/handlers.ts). A word one letter off a command gets a
+ * hint; anything else is left alone, since it may be another bot's.
  */
-import { CONFIG } from '../shared/config.ts'
+import { type CommandKey, CONFIG, configDefaults } from '../shared/config.ts'
+import { discordSettings, type DiscordSettings } from '../shared/features/discord.ts'
 
-export type CommandName = 'bj' | 'work' | 'bal' | 'help'
+/** The commands the bot plays, by its own short names. */
+export const COMMAND_KEYS = {
+  bj: 'command_blackjack',
+  rl: 'command_roulette',
+  cf: 'command_coinflip',
+  work: 'command_work',
+  hustle: 'command_hustle',
+  crime: 'command_crime',
+  collect: 'command_collect',
+  rob: 'command_rob',
+  dep: 'command_deposit',
+  with: 'command_withdraw',
+  bal: 'command_balance',
+  lb: 'command_leaderboard',
+  shop: 'command_shop',
+  help: 'command_help',
+  admin: 'command_admin',
+} as const satisfies Record<string, CommandKey>
+export type CommandName = keyof typeof COMMAND_KEYS
 
-const WORDS: Record<CommandName, readonly string[]> = {
-  bj: CONFIG.command_blackjack.default,
-  work: CONFIG.command_work.default,
-  bal: CONFIG.command_balance.default,
-  help: CONFIG.command_help.default,
+/** Games the casino has words for but no game yet: the bot says they are coming. */
+export const SOON_KEYS = {
+  crash: 'command_crash',
+  mines: 'command_mines',
+  plinko: 'command_plinko',
+  slots: 'command_slots',
+  rr: 'command_russian_roulette',
+  race: 'command_race',
+} as const satisfies Record<string, CommandKey>
+export type SoonName = keyof typeof SOON_KEYS
+
+/**
+ * The casino's settings as the bot uses them (GET /api/discord/hello): the
+ * numbers its answers name, and each command's words by the bot's own name
+ * for it.
+ */
+export interface Settings extends DiscordSettings {
+  words: Record<CommandName | SoonName, readonly string[]>
 }
 
-export const PREFIX = CONFIG.command_prefix.default
+/** The bot's settings from the casino's. A command the casino does not name keeps its default words. */
+export function settingsFrom(casino: DiscordSettings): Settings {
+  const all: Record<string, CommandKey> = { ...COMMAND_KEYS, ...SOON_KEYS }
+  const words = Object.fromEntries(
+    Object.entries(all).map(([name, key]) => [name, casino.commands[key] ?? CONFIG[key].default]),
+  ) as Settings['words']
+  return { ...casino, words }
+}
+
+/** The casino's own defaults, until the bot hears its settings. */
+export const DEFAULT_SETTINGS: Settings = settingsFrom(discordSettings(configDefaults()))
+
+/** A command as the member typed it: ".bj", the first of its words. */
+export function called(settings: Settings, name: CommandName | SoonName): string {
+  return `${settings.prefix}${settings.words[name][0] ?? name}`
+}
 
 export type Parsed =
-  | { kind: 'command'; command: CommandName; args: string }
+  | { kind: 'command'; command: CommandName; word: string; args: string }
+  | { kind: 'soon'; game: SoonName; word: string }
   | { kind: 'unknown'; word: string; suggestion: string }
   | { kind: 'ignore' }
 
 const COMMAND = /^([a-z][a-z0-9]*)([\s\S]*)$/i
 
-export function parseCommand(content: string, prefix = PREFIX): Parsed {
+export function parseCommand(content: string, settings: Settings = DEFAULT_SETTINGS): Parsed {
+  const { prefix } = settings
   const textIn = content.trim()
-  if (!textIn.startsWith(prefix)) return { kind: 'ignore' }
+  if (!prefix || !textIn.startsWith(prefix)) return { kind: 'ignore' }
   const match = COMMAND.exec(textIn.slice(prefix.length))
   if (!match) return { kind: 'ignore' }
   const word = (match[1] ?? '').toLowerCase()
   const args = (match[2] ?? '').trim()
-  for (const [command, words] of Object.entries(WORDS) as [CommandName, readonly string[]][]) {
-    if (words.includes(word)) return { kind: 'command', command, args }
+  for (const command of Object.keys(COMMAND_KEYS) as CommandName[]) {
+    if (settings.words[command].includes(word)) return { kind: 'command', command, word, args }
   }
-  const suggestion = suggest(word, prefix)
+  for (const game of Object.keys(SOON_KEYS) as SoonName[]) {
+    if (settings.words[game].includes(word)) return { kind: 'soon', game, word }
+  }
+  const suggestion = suggest(word, settings)
   return suggestion ? { kind: 'unknown', word, suggestion } : { kind: 'ignore' }
 }
 
@@ -65,8 +118,10 @@ export function distance(a: string, b: string): number {
 }
 
 /** What a member probably meant, or null: ".bj50" ran into its amount; ".wrok" is one letter off. */
-function suggest(word: string, prefix: string): string | null {
-  const words = Object.values(WORDS).flat()
+function suggest(word: string, settings: Settings): string | null {
+  const { prefix } = settings
+  // Only the bot's own commands: a game still to come is not worth a hint.
+  const words = (Object.keys(COMMAND_KEYS) as CommandName[]).flatMap((c) => settings.words[c])
   for (const w of words) {
     const tail = word.slice(w.length)
     if (word.startsWith(w) && /^\d/.test(tail)) return `${prefix}${w} ${tail}`
@@ -80,4 +135,40 @@ function suggest(word: string, prefix: string): string | null {
     if (edits <= most && (!best || edits < best.edits)) best = { word: w, edits }
   }
   return best ? `${prefix}${best.word}` : null
+}
+
+// ---------------------------------------------------------------- what follows a word
+
+/** A Discord mention of a member, <@123> or <@!123>, or null. */
+export function mentionedId(text: string): string | null {
+  const match = /^<@!?(\d{17,20})>$/.exec(text.trim())
+  return match?.[1] ?? null
+}
+
+export type SideSplit<S extends string> =
+  { ok: true; rest: string; side: S | null } | { ok: false; error: string }
+
+/**
+ * Takes a side the member named out of what they typed, wherever it stands,
+ * as the site's message box does: "50 heads" and "t 50" both leave the bet.
+ * Two different sides are refused.
+ */
+export function splitSide<S extends string>(
+  args: string,
+  sides: readonly (readonly [S, ...string[]])[],
+): SideSplit<S> {
+  let side: S | null = null
+  const rest: string[] = []
+  for (const token of args.split(/\s+/).filter(Boolean)) {
+    const named = sides.find((words) => (words as readonly string[]).includes(token.toLowerCase()))
+    if (!named) {
+      rest.push(token)
+      continue
+    }
+    if (side !== null && side !== named[0]) {
+      return { ok: false, error: `Pick one: ${sides.map((words) => words[0]).join(' or ')}.` }
+    }
+    side = named[0]
+  }
+  return { ok: true, rest: rest.join(' '), side }
 }

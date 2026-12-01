@@ -19,12 +19,17 @@ import { blackjackApi } from '../../../server/games/blackjack/api.ts'
 import { db } from '../../../server/lib/db.ts'
 import type { DeployInfo } from '../../../server/lib/deploy.ts'
 import { ledgerMismatches } from '../../../server/lib/wallet.ts'
-import type {
-  DiscordBalance,
-  DiscordHello,
-  DiscordJoined,
-  TimingSample,
-  TimingSummary,
+import { forgetMoments } from '../../../server/features/season/moments.ts'
+import {
+  type DiscordBalance,
+  type DiscordHello,
+  type DiscordJoined,
+  type DiscordNews,
+  type DiscordPlayers,
+  type DiscordShop,
+  NEWS_MOST,
+  type TimingSample,
+  type TimingSummary,
 } from '../../../shared/features/discord.ts'
 import { apiClient } from '../../helpers/api.ts'
 import { useTestDatabase } from '../../helpers/db.ts'
@@ -236,13 +241,32 @@ describe('the bot’s plays, through the Discord function', () => {
     const bot = botClient(discordApi, { secret: SECRET })
     expect(botPlayRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
       'GET /api/discord/blackjack/room',
+      'GET /api/discord/economy/state',
+      'GET /api/discord/heist/state',
       'POST /api/discord/blackjack/deal',
       'POST /api/discord/blackjack/move',
+      'POST /api/discord/coinflip/play',
+      'POST /api/discord/economy/collect',
+      'POST /api/discord/economy/crime',
+      'POST /api/discord/economy/drops/claim',
+      'POST /api/discord/economy/hustle',
+      'POST /api/discord/economy/tier',
       'POST /api/discord/economy/work',
+      'POST /api/discord/heist/extra-attempt',
+      'POST /api/discord/heist/shield',
+      'POST /api/discord/heist/steal',
+      'POST /api/discord/heist/vault',
+      'POST /api/discord/roulette/bet',
+      'POST /api/discord/roulette/settle',
     ])
-    for (const path of ['/api/discord/economy/crime', '/api/discord/economy/collect']) {
+    for (const path of [
+      '/api/discord/economy/challenges/claim',
+      '/api/discord/admin/giveaway',
+      '/api/discord/chat',
+    ]) {
       expect((await bot.post(path, {}, MEMBER, key())).status, path).toBe(404)
     }
+    expect((await bot.get('/api/discord/heist/steals', MEMBER)).status).toBe(404)
   })
 })
 
@@ -320,6 +344,28 @@ describe('the bot’s own routes', () => {
     expect(res.status).toBe(200)
     expect(res.body.deploy).toBe('deploy-preview')
     expect(res.body.season?.id).toBe(seasonId)
+    // The casino's settings the bot reads: its command words and the numbers its answers name.
+    expect(res.body.settings).toMatchObject({ prefix: '.', hustleName: 'Slut', minBet: 25 })
+    expect(res.body.settings.commands.command_blackjack).toEqual(['bj', 'blackjack'])
+    expect(res.body.settings.commands.command_hustle).toEqual(['slut'])
+  })
+
+  it('says hello with the casino’s words after an admin renames a command', async () => {
+    const rows = await testDb.query<{ id: string }>(
+      `insert into config (key, value, effective_at)
+       values ('command_blackjack', '["jack"]'::jsonb, now()), ('command_prefix', '"!"'::jsonb, now())
+       returning id`,
+    )
+    try {
+      const res = await botClient(discordApi, { secret: SECRET }).get<DiscordHello>(
+        '/api/discord/hello',
+        null,
+      )
+      expect(res.body.settings.prefix).toBe('!')
+      expect(res.body.settings.commands.command_blackjack).toEqual(['jack'])
+    } finally {
+      await testDb.query(`delete from config where id = any($1)`, [rows.map((r) => r.id)])
+    }
   })
 
   it('saves the timing log and sums it up on previews only', async () => {
@@ -377,5 +423,199 @@ describe('the bot’s own routes', () => {
 
     const live = await loggedIn(discordApi, id, { deploy: PRODUCTION })
     expect((await live.get('/api/discord/timings')).status).toBe(404)
+  })
+})
+
+describe('the leaderboard, the shop and the news', () => {
+  const bot = () => botClient(discordApi, { secret: SECRET })
+  const THIRD = '433333333333333333'
+  const userOf = async (discordId: string) => {
+    const [row] = await testDb.query<{ id: string }>(`select id from users where discord_id = $1`, [
+      discordId,
+    ])
+    if (!row) throw new Error(`No player for ${discordId}`)
+    return row.id
+  }
+
+  /** A system post, as a lane writes one, made `minutesAgo` minutes ago. */
+  async function post(body: string, meta: Record<string, unknown>, minutesAgo = 0) {
+    const [row] = await testDb.query<{ id: string }>(
+      `insert into chat_messages (kind, body, meta, created_at)
+       values ('system', $1, $2::jsonb, now() - make_interval(mins => $3)) returning id`,
+      [body, JSON.stringify(meta), minutesAgo],
+    )
+    return Number(row!.id)
+  }
+
+  /** Lands a chat drop on the next request that moves the season on. */
+  async function dropDue() {
+    // The first request schedules one; then its time comes.
+    await bot().get('/api/discord/news', MEMBER)
+    await testDb.query(
+      `update economy_drops set appears_at = now() - interval '1 second'
+       where season_id = $1 and posted_at is null`,
+      [seasonId],
+    )
+    forgetMoments()
+  }
+
+  it('lists the season’s players best first, with who plays through Discord', async () => {
+    await join(MEMBER)
+    await join(OTHER, 'Alice', 'alice')
+    const site = await createPlayer(testDb, 'sitey')
+    await fundWallet(seasonId, site, 5000n)
+
+    const res = await bot().get<DiscordPlayers>('/api/discord/players', MEMBER)
+    expect(res.status).toBe(200)
+    expect(res.body.me).toBe(await userOf(MEMBER))
+    expect(res.body.season).toMatchObject({ id: seasonId, name: 'Test season', over: false })
+    const [first] = res.body.players
+    expect(first).toMatchObject({ username: 'sitey', discordId: null, place: 1, netWorth: 5000 })
+    const alice = res.body.players.find((p) => p.discordId === OTHER)
+    expect(alice).toMatchObject({ displayName: 'Alice', tier: 'base' })
+    expect(alice!.netWorth).toBe(alice!.balance + alice!.vault)
+    expect(res.body.players.map((p) => p.place)).toEqual(res.body.players.map((_, i) => i + 1))
+  })
+
+  it('opens the shop in one answer: the wallet, the ranks and the shields', async () => {
+    await join(MEMBER)
+    const res = await bot().get<DiscordShop>('/api/discord/shop', MEMBER)
+    expect(res.status).toBe(200)
+    const [wallet] = await testDb.query<{ balance: string }>(
+      `select balance from wallets where season_id = $1 and user_id = $2`,
+      [seasonId, await userOf(MEMBER)],
+    )
+    expect(res.body.balance).toBe(Number(wallet!.balance))
+    expect(res.body.economy?.ranks.next?.tier).toBe('bronze')
+    expect(res.body.heist).toMatchObject({ phase: 'open', me: { charges: 0, extraBought: false } })
+
+    const stranger = await bot().get('/api/discord/shop', '455555555555555555')
+    expect(stranger.status).toBe(401)
+    expect(stranger.body.error.code).toBe('not_linked')
+  })
+
+  it('brings only a drop that can still be grabbed when the bot has just started', async () => {
+    await join(MEMBER)
+    await testDb.query(`delete from chat_messages where kind = 'system'`)
+    const site = await createPlayer(testDb)
+    await post('alice won 500 on blackjack, 2x the bet', {
+      tone: 'win',
+      userId: site,
+      roundId: 1,
+      game: 'blackjack',
+      category: 'game',
+      onCard: true,
+    })
+    await dropDue()
+
+    const first = await bot().get<DiscordNews>('/api/discord/news', MEMBER)
+    expect(first.status).toBe(200)
+    expect(first.body.items).toHaveLength(1)
+    const [drop] = first.body.items
+    expect(drop).toMatchObject({ kind: 'drop', tone: 'win' })
+    expect(drop!.body).toMatch(/^💰 Chat drop!/)
+    expect(drop!.drop).toMatchObject({ pot: 100, winners: 3, share: 33, open: true, grabbed: [] })
+    expect(first.body.latest).toBeGreaterThanOrEqual(drop!.id)
+
+    // Asked again after it, nothing is new.
+    const again = await bot().get<DiscordNews>(
+      `/api/discord/news?after=${first.body.latest}`,
+      MEMBER,
+    )
+    expect(again.body).toEqual({ latest: first.body.latest, items: [] })
+
+    // A drop shows who grabbed it, and goes once every share is gone.
+    await join(OTHER, 'Alice', 'alice')
+    await join(THIRD, 'Bob', 'bob')
+    const grab = (discordId: string) =>
+      bot().post('/api/discord/economy/drops/claim', { dropId: drop!.drop!.id }, discordId, key())
+    expect((await grab(OTHER)).status).toBe(200)
+    const grabbed = await bot().get<DiscordNews>('/api/discord/news', MEMBER)
+    expect(grabbed.body.items[0]?.drop?.grabbed).toEqual([
+      { userId: await userOf(OTHER), displayName: 'Alice', amount: 33 },
+    ])
+    expect((await grab(THIRD)).status).toBe(200)
+    expect((await grab(MEMBER)).status).toBe(200)
+    const gone = await bot().get<DiscordNews>('/api/discord/news', MEMBER)
+    expect(gone.body.items).toEqual([])
+  })
+
+  it('brings the news the channel has not seen, and never what the bot answered itself', async () => {
+    await join(MEMBER)
+    const me = await userOf(MEMBER)
+    const site = await createPlayer(testDb)
+    const start = await bot().get<DiscordNews>('/api/discord/news', MEMBER)
+    const after = start.body.latest
+
+    // What the bot showed in the channel already, or is not news.
+    await post('tyton robbed alice for 50 chips.', { tone: 'win', userId: me, category: 'game' })
+    await post('tyton won 400 on roulette', {
+      tone: 'win',
+      userId: me,
+      roundId: 7,
+      game: 'roulette',
+      category: 'game',
+    })
+    await post('tyton has 900 chips', {
+      tone: 'info',
+      userId: site,
+      category: 'game',
+      lookup: { kind: 'balance' },
+    })
+    await post('sitey parked cars. +4', {
+      tone: 'win',
+      userId: site,
+      category: 'game',
+      income: { command: 'work', outcome: 'paid', amount: 4, line: 'x', big: false },
+    })
+    await post('Too old to tell.', { tone: 'info' }, 20)
+    const deleted = await post('Taken down.', { tone: 'info' })
+    await testDb.query(`update chat_messages set deleted_at = now() where id = $1`, [deleted])
+
+    // News.
+    const steal = await post('sitey robbed tyton for 120 chips.', {
+      tone: 'win',
+      userId: site,
+      category: 'game',
+    })
+    const big = await post('sitey won 900 on blackjack, 2.5x the bet', {
+      tone: 'win',
+      userId: site,
+      roundId: 9,
+      game: 'blackjack',
+      category: 'game',
+      onCard: true,
+    })
+    const crime = await post('sitey robbed a bank. +2,000', {
+      tone: 'win',
+      userId: site,
+      category: 'game',
+      income: { command: 'crime', outcome: 'paid', amount: 2000, line: 'x', big: true },
+    })
+    const rank = await post('⭐ Tyton ranked up to Bronze: 40 a day in income.', {
+      tone: 'info',
+      userId: me,
+    })
+
+    const res = await bot().get<DiscordNews>(`/api/discord/news?after=${after}`, MEMBER)
+    expect(res.status).toBe(200)
+    expect(res.body.items.map((item) => [item.id, item.kind, item.tone])).toEqual([
+      [steal, 'steal', 'win'],
+      [big, 'round', 'win'],
+      [crime, 'income', 'win'],
+      [rank, 'news', 'info'],
+    ])
+    expect(res.body.items[3]?.body).toBe('⭐ Tyton ranked up to Bronze: 40 a day in income.')
+    expect(res.body.latest).toBe(rank)
+  })
+
+  it(`brings at most the newest ${NEWS_MOST} at a time`, async () => {
+    await join(MEMBER)
+    const start = await bot().get<DiscordNews>('/api/discord/news', MEMBER)
+    const ids: number[] = []
+    for (let n = 1; n <= NEWS_MOST + 2; n++) ids.push(await post(`News ${n}`, { tone: 'info' }))
+    const res = await bot().get<DiscordNews>(`/api/discord/news?after=${start.body.latest}`, MEMBER)
+    expect(res.body.items.map((item) => item.id)).toEqual(ids.slice(-NEWS_MOST))
+    expect(res.body.latest).toBe(ids.at(-1))
   })
 })

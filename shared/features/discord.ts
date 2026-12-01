@@ -12,6 +12,10 @@
  */
 import { z } from 'zod'
 
+import { COMMAND_KEYS, type ConfigValues } from '../config.ts'
+import type { EconomyState } from './economy.ts'
+import type { HeistState } from './heist.ts'
+
 /** The headers a signed request carries. */
 export const BOT_HEADERS = {
   /** When the bot signed it, in Unix milliseconds. */
@@ -123,11 +127,112 @@ export const COLD_AFTER_SECONDS = 300
 
 // ---------------------------------------------------------------- responses
 
-/** GET /api/discord/hello: the bot checks its setup when it starts. */
+/**
+ * The casino's settings the bot reads: its command words, renamed in the
+ * admin panel, and the numbers its answers name. Chips as plain numbers,
+ * shares in basis points.
+ */
+export interface DiscordSettings {
+  /** What starts a command, such as the dot in .bj 50. */
+  prefix: string
+  /** Every command's words, by its setting's key: command_blackjack -> ['bj', 'blackjack']. */
+  commands: Record<string, string[]>
+  /** The third income command's name, such as Slut. */
+  hustleName: string
+  minBet: number
+  /** The coin flip's house edge, in basis points. */
+  coinflipEdgePct: number
+  shieldPricePct: number
+  shieldPriceMin: number
+  shieldMaxCharges: number
+  shieldWeeklyLimit: number
+  extraStealPricePct: number
+  extraStealPriceMin: number
+  /** The vault holds at most this share of net worth. */
+  vaultCapPct: number
+  /** Chance an unshielded steal works. */
+  stealSuccessPct: number
+  /** Players with less net worth than this cannot be robbed. */
+  stealFloor: number
+  /** What a steal takes, as the site's target list works it out (shared/features/heist.ts). */
+  stealBaseRate: number
+  stealPerRank: number
+  stealMaxRate: number
+  stealDownRate: number
+  /** The smallest steal: a player it would take less from cannot be picked. */
+  stealMinTake: number
+  stealFinePct: number
+  /** Most of their net worth a player can lose to steals in a game day. */
+  dailyLossCapPct: number
+}
+
+/** The settings the bot reads, from the casino's config. */
+export function discordSettings(config: ConfigValues): DiscordSettings {
+  return {
+    prefix: config.command_prefix,
+    commands: Object.fromEntries(COMMAND_KEYS.map((key) => [key, [...config[key]]])),
+    hustleName: config.hustle_name,
+    minBet: Number(config.min_bet),
+    coinflipEdgePct: config.coinflip_edge_pct,
+    shieldPricePct: config.shield_price_pct,
+    shieldPriceMin: Number(config.shield_price_min),
+    shieldMaxCharges: config.shield_max_charges,
+    shieldWeeklyLimit: config.shield_weekly_limit,
+    extraStealPricePct: config.extra_steal_price_pct,
+    extraStealPriceMin: Number(config.extra_steal_price_min),
+    vaultCapPct: config.vault_cap_pct,
+    stealSuccessPct: config.steal_success_pct,
+    stealFloor: Number(config.steal_floor),
+    stealBaseRate: config.steal_base_rate,
+    stealPerRank: config.steal_per_rank,
+    stealMaxRate: config.steal_max_rate,
+    stealDownRate: config.steal_down_rate,
+    stealMinTake: Number(config.steal_min_take),
+    stealFinePct: config.steal_fine_pct,
+    dailyLossCapPct: config.daily_loss_cap_pct,
+  }
+}
+
+/** GET /api/discord/hello: the bot checks its setup when it starts, and reads the settings. */
 export interface DiscordHello {
   /** Netlify's deploy context, such as deploy-preview. */
   deploy: string | null
   season: { id: number; name: string; endsAt: string } | null
+  settings: DiscordSettings
+}
+
+/** One player on the season's leaderboard, as GET /api/discord/players lists them. */
+export interface DiscordPlayer {
+  userId: string
+  /** Their Discord id, when they play through the bot. */
+  discordId: string | null
+  username: string
+  displayName: string
+  /** The rank they bought (a tier in code), such as bronze. */
+  tier: string
+  balance: number
+  vault: number
+  netWorth: number
+  /** Their place on the leaderboard, 1 for first. */
+  place: number
+}
+
+/** GET /api/discord/players: the season's leaderboard, with who plays through Discord. */
+export interface DiscordPlayers {
+  /** The member who asked: their player's id. */
+  me: string
+  season: { id: number; name: string; endsAt: string; over: boolean } | null
+  /** Best first, as the leaderboard orders them. */
+  players: DiscordPlayer[]
+}
+
+/** GET /api/discord/shop: everything the shop shows, in one answer. */
+export interface DiscordShop {
+  /** The wallet, in chips. */
+  balance: number
+  /** Null before the player has a wallet's economy. */
+  economy: EconomyState | null
+  heist: HeistState
 }
 
 /** POST /api/discord/join */
@@ -179,4 +284,58 @@ export interface TimingSummary {
   slowest: Omit<TimingSample, 'kind'>[]
   /** How many were refused, by code. */
   outcomes: Record<string, number>
+}
+
+// ---------------------------------------------------------------- news
+
+/**
+ * News older than this is not posted in the channel: the bot asks for news
+ * only after commands, so after a quiet hour the first command would
+ * otherwise bring the whole hour's posts.
+ */
+export const NEWS_FRESH_MINUTES = 15
+/** At most this many posts at a time; the newest are kept. */
+export const NEWS_MOST = 5
+
+/** GET /api/discord/news: posts after the one the bot saw last. */
+export const DiscordNewsInput = z.strictObject({
+  after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+})
+export type DiscordNewsInput = z.infer<typeof DiscordNewsInput>
+
+/** What a post is about, for its picture in the channel. */
+export const NEWS_KINDS = ['drop', 'steal', 'round', 'income', 'news'] as const
+export type NewsKind = (typeof NEWS_KINDS)[number]
+
+/** A chat drop, as the channel's drop card shows it. Chips as plain numbers. */
+export interface DiscordDrop {
+  id: number
+  pot: number
+  winners: number
+  share: number
+  /** Still has shares, and no newer drop has landed. */
+  open: boolean
+  /** Who grabbed a share so far, first first. */
+  grabbed: { userId: string; displayName: string; amount: number }[]
+}
+
+/** One post from the casino's stream, as the channel shows it. */
+export interface DiscordNewsItem {
+  /** The chat post's id. */
+  id: number
+  kind: NewsKind
+  tone: 'win' | 'loss' | 'info'
+  /** The post's words, plain text, as the site's stream shows them. */
+  body: string
+  createdAt: string
+  /** For a drop: the drop as it stands. */
+  drop?: DiscordDrop
+}
+
+/** GET /api/discord/news */
+export interface DiscordNews {
+  /** Ask for news after this post next time. */
+  latest: number
+  /** Oldest first. */
+  items: DiscordNewsItem[]
 }

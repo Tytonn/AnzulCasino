@@ -1,7 +1,9 @@
 /**
- * What the bot posts (bot/views.ts): the blackjack table in each of its
- * pictures, the buttons and what they carry, work and balance, and names
- * that stay names. Discord's limits for one Components V2 message are 40
+ * What the bot posts for blackjack (bot/views.ts): the table in each of its
+ * pictures, the buttons and what they carry, and the building blocks every
+ * card shares (bot/ui.ts): names that stay names, places and times. Work,
+ * balance and help are here too; the other features' cards are in
+ * features.test.ts. Discord's limits for one Components V2 message are 40
  * components and 4,000 characters of text.
  */
 import { ButtonStyle, ComponentType, createComponentBuilder, MessageFlags } from 'discord.js'
@@ -17,23 +19,30 @@ import type {
   Move,
 } from '../../../shared/games/blackjack.ts'
 import type { RoundView } from '../../../shared/rounds.ts'
+import { DEFAULT_SETTINGS } from '../../../bot/commands.ts'
+import { incomeView } from '../../../bot/economy.ts'
+import { helpView } from '../../../bot/help.ts'
+import { balanceView } from '../../../bot/standings.ts'
 import {
   ACCENT,
-  balanceView,
+  ordinal,
+  type Payload,
+  plainName,
+  relativeTime,
+  TIER_COLORS,
+  withoutButtons,
+} from '../../../bot/ui.ts'
+import {
   buttonId,
   type CardText,
   framesFor,
-  helpText,
-  ordinal,
   PAUSE,
-  type Payload,
   parseButtonId,
-  plainName,
-  relativeTime,
   tableView,
-  withoutButtons,
-  workView,
 } from '../../../bot/views.ts'
+
+const workView = (result: IncomeResult, balance: number, name: string) =>
+  incomeView(result, balance, name, 'Slut')
 
 const OWNER = '412345678901234567'
 const draw: CardText = (card) => (card === 'back' ? '[back]' : `[${card}]`)
@@ -463,7 +472,7 @@ describe('work and balance', () => {
     expect(view.components[0]?.accent_color).toBe(ACCENT.win)
     expect(texts(view)).toEqual([
       '**Ty\\*\\*ton\\*\\*** parked cars for the high rollers. **+4**',
-      '-# Work again <t:1796094300:R> · Balance 1,004',
+      '-# 💼 Work again <t:1796094300:R> · Balance 1,004',
     ])
   })
 
@@ -483,6 +492,7 @@ describe('work and balance', () => {
       players: 7,
       season: { name: 'Test season', endsAt: '2026-12-31T00:00:00.000Z', over: false },
     }
+    expect(balanceView(view).components[0]?.accent_color).toBe(TIER_COLORS.silver)
     expect(texts(balanceView(view))).toEqual([
       '**Tyton** has **1,250 chips**',
       '-# Vault 300 · Silver rank · 2nd of 7 · Test season ends <t:1798675200:R>',
@@ -494,12 +504,25 @@ describe('work and balance', () => {
     ])
   })
 
-  it('lists the commands', () => {
-    const help = helpText('.', 10)
+  it('lists the commands in the casino’s own words', () => {
+    const help = texts(helpView({ ...DEFAULT_SETTINGS, minBet: 10 })).join('\n')
     expect(help).toContain('`.bj 100`')
-    expect(help).toContain('from 10 chips')
+    expect(help).toContain('from 10.')
     expect(help).toContain('`.work`')
     expect(help).toContain('`.bal`')
+    expect(help).toContain('`.slut` Slut')
+
+    const renamed = texts(
+      helpView({
+        ...DEFAULT_SETTINGS,
+        prefix: '!',
+        hustleName: 'Hustle',
+        words: { ...DEFAULT_SETTINGS.words, bj: ['blackjack'], hustle: ['hustle'] },
+      }),
+    ).join('\n')
+    expect(renamed).toContain('`!blackjack 100`')
+    expect(renamed).toContain('`!hustle` Hustle')
+    expect(renamed).not.toMatch(/`\.[a-z]/)
   })
 })
 
@@ -520,7 +543,7 @@ describe('what Discord accepts', () => {
       displayName: 'Tyton',
       balance: 1250,
       vault: 0,
-      tier: 'none',
+      tier: 'base',
       place: 1,
       players: 1,
       season: { name: 'Test season', endsAt: '2026-12-31T00:00:00.000Z', over: false },
@@ -570,6 +593,7 @@ describe('what Discord accepts', () => {
       workView({ ...work, line: 'Shift done.' }, 1004, '**Ty**'),
       balanceView(balance),
       balanceView({ ...balance, season: { ...balance.season, over: true } }),
+      helpView(DEFAULT_SETTINGS),
     ]
     expect(payloads.length).toBeGreaterThan(20)
     for (const payload of payloads) {
