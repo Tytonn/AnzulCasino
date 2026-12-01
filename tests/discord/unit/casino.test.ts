@@ -54,7 +54,7 @@ const refusal = (status: number, code: string, message: string, extra = {}) =>
 
 const casino = (fetcher: typeof fetch) =>
   new Casino({
-    url: 'https://deploy-preview-23--anzulcasino.netlify.app/',
+    url: 'https://deploy-preview-23--playanzul.netlify.app/',
     secret: SECRET,
     fetcher,
   })
@@ -81,7 +81,7 @@ describe('signed requests', () => {
 
     const [deal, hello] = sent
     expect(deal?.request.url).toBe(
-      'https://deploy-preview-23--anzulcasino.netlify.app/api/blackjack/deal',
+      'https://deploy-preview-23--playanzul.netlify.app/api/blackjack/deal',
     )
     expect(deal?.headers.get('idempotency-key')).toBe('dc-1')
     expect(deal?.headers.get('content-type')).toBe('application/json')

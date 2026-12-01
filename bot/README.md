@@ -26,7 +26,7 @@ The bot reads five environment variables. On Railway they go in the service's **
 | --- | --- |
 | `DISCORD_TOKEN` | The bot's token, from the Discord developer portal (Bot > Reset Token) |
 | `BOT_API_SECRET` | A random secret of 32 characters or more. The same value goes in Netlify for **deploy previews** |
-| `CASINO_URL` | The deploy preview's address, such as `https://deploy-preview-23--anzulcasino.netlify.app`, with nothing after it |
+| `CASINO_URL` | The deploy preview's address, such as `https://deploy-preview-23--playanzul.netlify.app`, with nothing after it |
 | `DISCORD_CHANNEL_ID` | The one channel the bot plays in (Developer Mode on, right-click the channel, Copy Channel ID) |
 | `DISCORD_ROLE_ID` | The role a member needs (Server Settings > Roles, right-click the role, Copy Role ID) |
 
@@ -44,7 +44,7 @@ If one is missing or looks wrong, the bot says which in its log and stops.
 **On Railway.** `railpack.json` at the repo root tells Railway's builder what to do: Node 24, no build (Node runs the TypeScript as it is), and `node bot/main.ts` to start, so Railway's stop signal reaches the bot and it saves its last timings before it goes. The bot only makes outgoing connections, so it needs no domain or port. Its log shows, on start:
 
 ```
-[casino] connected to https://deploy-preview-23--anzulcasino.netlify.app (deploy-preview): Test season, ending ...
+[casino] connected to https://deploy-preview-23--playanzul.netlify.app (deploy-preview): Test season, ending ...
 [discord] signed in as Anzul Casino#1234.
 [discord] playing in #casino for members with @Players (5 cached).
 [cards] 53 of 53 card emojis ready, 53 uploaded now.

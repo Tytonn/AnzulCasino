@@ -22,7 +22,7 @@ import { ConfigError, readConfig } from '../../../bot/config.ts'
 const GOOD = {
   DISCORD_TOKEN: 'token-from-the-portal',
   BOT_API_SECRET: 'x'.repeat(40),
-  CASINO_URL: 'https://deploy-preview-23--anzulcasino.netlify.app/',
+  CASINO_URL: 'https://deploy-preview-23--playanzul.netlify.app/',
   DISCORD_CHANNEL_ID: '1234567890123456789',
   DISCORD_ROLE_ID: '987654321098765432',
 }
@@ -42,7 +42,7 @@ describe('settings', () => {
     expect(readConfig({ ...GOOD, DISCORD_TOKEN: '  token-from-the-portal \n' })).toEqual({
       token: 'token-from-the-portal',
       secret: 'x'.repeat(40),
-      casinoUrl: 'https://deploy-preview-23--anzulcasino.netlify.app',
+      casinoUrl: 'https://deploy-preview-23--playanzul.netlify.app',
       channelId: '1234567890123456789',
       roleId: '987654321098765432',
     })
@@ -66,9 +66,9 @@ describe('settings', () => {
       'BOT_API_SECRET is too short: use 32 characters or more.',
     ])
     for (const url of [
-      'https://deploy-preview-23--anzulcasino.netlify.app/api',
-      'http://deploy-preview-23--anzulcasino.netlify.app',
-      'deploy-preview-23--anzulcasino.netlify.app',
+      'https://deploy-preview-23--playanzul.netlify.app/api',
+      'http://deploy-preview-23--playanzul.netlify.app',
+      'deploy-preview-23--playanzul.netlify.app',
     ]) {
       expect(problems({ ...GOOD, CASINO_URL: url }), url).toHaveLength(1)
     }

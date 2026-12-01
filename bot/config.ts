@@ -5,7 +5,7 @@
  *
  *   DISCORD_TOKEN        the bot's token, from the Discord developer portal
  *   BOT_API_SECRET       the same secret the deploy preview has in Netlify
- *   CASINO_URL           the deploy preview's address, such as https://deploy-preview-23--anzulcasino.netlify.app
+ *   CASINO_URL           the deploy preview's address, such as https://deploy-preview-23--playanzul.netlify.app
  *   DISCORD_CHANNEL_ID   the one channel the bot plays in
  *   DISCORD_ROLE_ID      the role a member needs; everyone else is ignored
  */
@@ -47,7 +47,7 @@ export function readConfig(env: Record<string, string | undefined> = process.env
   }
   if (casinoUrl && !/^https:\/\/[^/]+$|^http:\/\/localhost(:\d+)?$/.test(casinoUrl)) {
     problems.push(
-      'CASINO_URL should be only the address, such as https://deploy-preview-23--anzulcasino.netlify.app.',
+      'CASINO_URL should be only the address, such as https://deploy-preview-23--playanzul.netlify.app.',
     )
   }
   for (const [name, value] of [
