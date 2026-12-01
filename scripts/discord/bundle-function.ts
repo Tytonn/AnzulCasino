@@ -146,9 +146,14 @@ async function main(): Promise<void> {
   }
 
   if (!existsSync(FUNCTION_SOURCE)) {
-    throw new Error(
-      `${FUNCTION_SOURCE} is missing. If Netlify reused an old checkout, clear the build cache and deploy again.`,
-    )
+    // Only a bundle left from an earlier build: it would ship stale code.
+    if (existsSync(FUNCTION_BUNDLE)) {
+      throw new Error(
+        `${FUNCTION_SOURCE} is missing beside an old bundle. Clear Netlify's build cache and deploy again.`,
+      )
+    }
+    console.info('There is no Discord function to bundle.')
+    return
   }
   // Write under another name first, and swap only once the bundle is whole,
   // so a failure leaves just the .ts for Netlify to package as before.

@@ -339,14 +339,13 @@ export function createHandlers(deps: Deps) {
     trace: Trace,
     which: (round: Play['round']) => boolean,
   ): Promise<Play | null> {
-    const mine = await casino.call<DiscordBalance>('GET', '/api/discord/balance', {
-      member,
-      sink: trace,
-    })
-    const room = await casino.call<RoomState<BlackjackDetail>>('GET', '/api/blackjack/room', {
-      member,
-      sink: trace,
-    })
+    const [mine, room] = await Promise.all([
+      casino.call<DiscordBalance>('GET', '/api/discord/balance', { member, sink: trace }),
+      casino.call<RoomState<BlackjackDetail>>('GET', '/api/blackjack/room', {
+        member,
+        sink: trace,
+      }),
+    ])
     const round = room.rounds.find((r) => r.userId === mine.userId && which(r))
     return round
       ? {
