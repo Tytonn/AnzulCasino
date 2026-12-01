@@ -118,7 +118,10 @@ export async function authenticate(
       from s join users u on u.id = s.user_id
       where u.disabled_at is null`,
   )
-  if (!row) return null
+  return row ? toAuthenticated(row, windowSeconds) : null
+}
+
+function toAuthenticated(row: AuthRow, windowSeconds: number): Authenticated {
   return {
     user: {
       id: row.id,
@@ -136,6 +139,46 @@ export async function authenticate(
     retryAfterSeconds: Number(row.retry_after ?? windowSeconds),
     now: new Date(Number(row.now_ms)),
   }
+}
+
+/**
+ * The Discord bot's counterpart of `authenticate` (server/lib/bot.ts): finds
+ * the player linked to a Discord member and counts the request against that
+ * player's rate limit for `bucket`, in one round trip. Call it only after the
+ * request's signature checks out. Null when no player who is not disabled
+ * has that Discord id.
+ */
+export async function authenticateDiscord(
+  executor: Executor,
+  discordId: string,
+  bucket: string,
+  windowSeconds: number,
+): Promise<Authenticated | null> {
+  const [row] = await rows<AuthRow>(
+    executor,
+    sql`
+      with u as (
+        select id, username, display_name, avatar, avatar_color, role, theme,
+               sound_volume, sound_muted
+        from users
+        where discord_id = ${discordId} and disabled_at is null
+      ),
+      counted as (
+        insert into rate_limits (bucket, subject, window_start, count)
+        select ${bucket}, u.id::text,
+               to_timestamp(floor(extract(epoch from now()) / ${windowSeconds}) * ${windowSeconds}), 1
+        from u
+        on conflict (bucket, subject, window_start) do update set count = rate_limits.count + 1
+        returning count,
+          ceil(extract(epoch from window_start) + ${windowSeconds} - extract(epoch from now()))::int as retry_after
+      )
+      select u.*, false as refreshed,
+             (select count from counted) as hits,
+             (select retry_after from counted) as retry_after,
+             (extract(epoch from now()) * 1000)::float8 as now_ms
+      from u`,
+  )
+  return row ? toAuthenticated(row, windowSeconds) : null
 }
 
 export function sessionCookie(token: string): string {

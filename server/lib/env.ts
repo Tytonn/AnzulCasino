@@ -10,6 +10,8 @@ type Name =
   | 'LIVE_RELAY_SECRET'
   // GIFs in chat (social lane). Server only: search goes through the API.
   | 'KLIPY_API_KEY'
+  // The Discord bot's shared secret (server/lib/bot.ts). Deploy previews only.
+  | 'BOT_API_SECRET'
 
 declare const Netlify: { env: { get(name: string): string | undefined } } | undefined
 

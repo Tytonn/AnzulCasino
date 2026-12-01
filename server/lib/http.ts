@@ -9,18 +9,28 @@
  * (rule 10), the Idempotency-Key header on chip-moving routes (rule 5), JSON
  * with chip amounts as numbers, plain-word errors, and `waitUntil` for
  * publishing live events after the commit.
+ *
+ * The Discord bot signs its requests instead of sending a cookie
+ * (server/lib/bot.ts). On a `user` route a signed request acts as the
+ * Discord member's player, with the same rate limit; `bot` routes are the
+ * bot's own; `public` and `admin` routes refuse it. Its responses carry a
+ * Server-Timing header, so the bot can tell time in the function from time
+ * on the way.
  */
 import type { Context } from '@netlify/functions'
 import type { z } from 'zod'
 
 import {
   authenticate,
+  type Authenticated,
+  authenticateDiscord,
   clearSessionCookie,
   readCookie,
   SESSION_COOKIE,
   type SessionUser,
   sessionCookie,
 } from './auth.ts'
+import { isBotRequest, verifyBotRequest } from './bot.ts'
 import { db, NoDatabaseError } from './db.ts'
 import { type DeployInfo, isUnpublishedProduction } from './deploy.ts'
 import { ApiError, badRequest, forbidden, unauthorized } from './errors.ts'
@@ -31,13 +41,16 @@ import { isMissingSchema } from './pg-errors.ts'
 import { enforce, type Limit, sweepOldWindows } from './rate-limit.ts'
 
 export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
-export type Auth = 'public' | 'user' | 'admin'
+/** `bot` routes take only the Discord bot's signed requests (server/lib/bot.ts). */
+export type Auth = 'public' | 'user' | 'admin' | 'bot'
 
 export interface RouteContext<I, A extends Auth> {
   req: Request
   input: I
-  /** The logged-in player. Null only on public routes. */
-  user: A extends 'public' ? null : SessionUser
+  /** The logged-in player, or the player of the Discord member a signed request names. Null on public and bot routes. */
+  user: A extends 'public' | 'bot' ? null : SessionUser
+  /** On a request the Discord bot signed: the Discord member it acts for, or null for the bot's own. Null on every other request. */
+  discordId: string | null
   /** Values for :name segments in the route's path. */
   params: Record<string, string>
   /** This route, such as "POST /api/coinflip/play". */
@@ -141,7 +154,16 @@ function errorResponse(error: ApiError, headers?: Headers): Response {
   return response
 }
 
-async function readInput(req: Request, method: Method): Promise<unknown> {
+/** The raw body, which a request gives only once: empty for a GET or a DELETE. */
+async function bodyText(req: Request, method: Method): Promise<string> {
+  if (method === 'GET' || method === 'DELETE') return ''
+  const text = await req.text()
+  if (text.length > MAX_BODY_BYTES) throw badRequest('That request is too large.', 'too_large')
+  return text
+}
+
+/** `body` is the raw body when it was read already, to check the bot's signature. */
+async function readInput(req: Request, method: Method, body?: string): Promise<unknown> {
   if (method === 'GET' || method === 'DELETE') {
     return Object.fromEntries(new URL(req.url).searchParams)
   }
@@ -149,8 +171,7 @@ async function readInput(req: Request, method: Method): Promise<unknown> {
   if (!type.includes('application/json')) {
     throw badRequest('Send the request as JSON.', 'bad_content_type')
   }
-  const text = await req.text()
-  if (text.length > MAX_BODY_BYTES) throw badRequest('That request is too large.', 'too_large')
+  const text = body ?? (await bodyText(req, method))
   if (!text) return {}
   try {
     return JSON.parse(text)
@@ -172,8 +193,20 @@ function validationMessage(error: z.ZodError): string {
 /** Any route, whatever its input and auth. */
 export type AnyRoute = Route<unknown, Auth>
 
+/** Refuses a request past the player's rate limit. */
+function checkHits(auth: Authenticated, limit: Limit) {
+  if (auth.hits > limit.limit) {
+    throw new ApiError(
+      429,
+      'rate_limited',
+      `Slow down a little. Try again in ${auth.retryAfterSeconds} seconds.`,
+      { retryAfterSeconds: auth.retryAfterSeconds },
+    )
+  }
+}
+
 export function createApi(routes: AnyRoute[]) {
-  return async function handle(req: Request, context: Context): Promise<Response> {
+  async function answer(req: Request, context: Context): Promise<Response> {
     // Live channel names carry the deploy (production, a preview, or local).
     setDeployContext(context.deploy)
     const url = new URL(req.url)
@@ -203,8 +236,30 @@ export function createApi(routes: AnyRoute[]) {
 
     try {
       let user: SessionUser | null = null
+      let discordId: string | null = null
+      let body: string | undefined
       let now = new Date()
-      if (r.auth === 'public') {
+      if (isBotRequest(req)) {
+        body = await bodyText(req, r.method)
+        discordId = verifyBotRequest(req, body, context.deploy ?? null).discordId
+        const limit = r.limit ?? DEFAULT_USER_LIMIT
+        if (r.auth === 'bot') {
+          await enforce(db(), bucket, `discord:${discordId ?? 'bot'}`, limit)
+        } else if (r.auth === 'user') {
+          if (!discordId) throw unauthorized('Name the Discord member this request is for.')
+          const auth = await authenticateDiscord(db(), discordId, bucket, limit.windowSeconds)
+          if (!auth) {
+            throw new ApiError(401, 'not_linked', 'This Discord member has no player here yet.')
+          }
+          checkHits(auth, limit)
+          user = auth.user
+          now = auth.now
+        } else {
+          throw forbidden('The Discord bot cannot use that.')
+        }
+      } else if (r.auth === 'bot') {
+        throw forbidden('Only the Discord bot can use that.')
+      } else if (r.auth === 'public') {
         await enforce(db(), bucket, `ip:${ip}`, r.limit ?? DEFAULT_PUBLIC_LIMIT)
       } else {
         const token = readCookie(req, SESSION_COOKIE)
@@ -217,14 +272,7 @@ export function createApi(routes: AnyRoute[]) {
         }
         if (auth.refreshed) headers.append('set-cookie', sessionCookie(token))
         if (r.auth === 'admin' && auth.user.role !== 'admin') throw forbidden()
-        if (auth.hits > limit.limit) {
-          throw new ApiError(
-            429,
-            'rate_limited',
-            `Slow down a little. Try again in ${auth.retryAfterSeconds} seconds.`,
-            { retryAfterSeconds: auth.retryAfterSeconds },
-          )
-        }
+        checkHits(auth, limit)
         user = auth.user
         now = auth.now
       }
@@ -242,7 +290,7 @@ export function createApi(routes: AnyRoute[]) {
 
       let input: unknown = undefined
       if (r.input) {
-        const parsed = r.input.safeParse(await readInput(req, r.method))
+        const parsed = r.input.safeParse(await readInput(req, r.method, body))
         if (!parsed.success) throw badRequest(validationMessage(parsed.error), 'invalid_input')
         input = parsed.data
       }
@@ -258,6 +306,7 @@ export function createApi(routes: AnyRoute[]) {
         req,
         input,
         user,
+        discordId,
         params,
         action: bucket,
         idempotencyKey,
@@ -290,5 +339,18 @@ export function createApi(routes: AnyRoute[]) {
         headers,
       )
     }
+  }
+
+  return async function handle(req: Request, context: Context): Promise<Response> {
+    const started = performance.now()
+    const response = await answer(req, context)
+    if (isBotRequest(req)) {
+      try {
+        response.headers.set('server-timing', `app;dur=${Math.round(performance.now() - started)}`)
+      } catch {
+        // A route's own Response can have headers that cannot change.
+      }
+    }
+    return response
   }
 }
