@@ -8,7 +8,12 @@
  * The bot names the games' own routes (/api/blackjack/deal) and reaches
  * them through the Discord function (/api/discord/blackjack/deal), so one
  * warm function answers every call (server/features/discord/api.ts).
+ *
+ * Its connections to the casino stay open between calls (KEEP_ALIVE_MS), so
+ * a click a few seconds after the last one does not wait for a handshake.
  */
+import { Agent, fetch as undiciFetch } from 'undici'
+
 import { signBotRequest } from '../server/lib/bot.ts'
 import type { DiscordJoined } from '../shared/features/discord.ts'
 
@@ -63,6 +68,36 @@ export interface CallOptions {
   sink?: CallSink
 }
 
+/**
+ * How long a quiet connection to the casino stays open for the next call.
+ * A new one costs a TCP and TLS handshake, and Node's own fetch closes a
+ * connection after 4 quiet seconds, so most clicks paid for one (about 0.4 s
+ * more on the preview). The preview kept quiet connections at least 25 s.
+ * One the casino closed while a request was on its way is the dropped call
+ * that send() tries once more.
+ */
+export const KEEP_ALIVE_MS = 25_000
+
+/** The casino's answer: as much of a fetch Response as the bot reads. */
+export interface CasinoResponse {
+  status: number
+  ok: boolean
+  headers: { get(name: string): string | null }
+  text(): Promise<string>
+  body: { cancel(): Promise<void> } | null
+}
+
+export type Fetcher = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal },
+) => Promise<CasinoResponse>
+
+/** fetch over connections that stay open `keepAliveMs` between calls. */
+export function keepAliveFetcher(keepAliveMs = KEEP_ALIVE_MS): Fetcher {
+  const dispatcher = new Agent({ keepAliveTimeout: keepAliveMs, keepAliveMaxTimeout: keepAliveMs })
+  return (url, init) => undiciFetch(url, { ...init, dispatcher })
+}
+
 /** Reads `app;dur=123` from a Server-Timing header. */
 export function serverTiming(header: string | null): number | null {
   const match = header && /(?:^|,)\s*app;dur=(\d+(?:\.\d+)?)/.exec(header)
@@ -91,18 +126,13 @@ export class Casino {
   private lastCallEndedAt: number | null = null
   private readonly url: string
   private readonly secret: string
-  private readonly fetcher: typeof fetch
+  private readonly fetcher: Fetcher
   private readonly timeoutMs: number
 
-  constructor(options: {
-    url: string
-    secret: string
-    fetcher?: typeof fetch
-    timeoutMs?: number
-  }) {
+  constructor(options: { url: string; secret: string; fetcher?: Fetcher; timeoutMs?: number }) {
     this.url = options.url.replace(/\/+$/, '')
     this.secret = options.secret
-    this.fetcher = options.fetcher ?? fetch
+    this.fetcher = options.fetcher ?? keepAliveFetcher()
     this.timeoutMs = options.timeoutMs ?? 15_000
   }
 
@@ -149,7 +179,7 @@ export class Casino {
         this.lastCallEndedAt === null
           ? null
           : Math.max(0, Math.floor((startedAt - this.lastCallEndedAt) / 1000))
-      let res: Response
+      let res: CasinoResponse
       try {
         res = await this.fetcher(this.url + path, {
           method,

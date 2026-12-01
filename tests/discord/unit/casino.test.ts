@@ -4,12 +4,17 @@
  * a member joined the first time they play, a dropped request sent once more
  * with the same idempotency key, and refusals kept in the casino's words.
  */
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { setTimeout as sleep } from 'node:timers/promises'
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
   type CallRecord,
   Casino,
   CasinoError,
+  keepAliveFetcher,
   serverTiming,
   viaDiscord,
 } from '../../../bot/casino.ts'
@@ -273,4 +278,43 @@ describe('timing each call', () => {
     expect(serverTiming('myapp;dur=9')).toBeNull()
     expect(serverTiming(null)).toBeNull()
   })
+})
+
+describe('connections to the casino', () => {
+  it('stay open between calls, past the 4 s after which Node’s fetch closes them', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"ok":true}')
+    })
+    server.keepAliveTimeout = 30_000
+    let connections = 0
+    server.on('connection', () => connections++)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/time`
+    const call = async (fetcher: ReturnType<typeof keepAliveFetcher>) => {
+      const res = await fetcher(url, {
+        method: 'GET',
+        headers: {},
+        signal: AbortSignal.timeout(5000),
+      })
+      expect(await res.text()).toBe('{"ok":true}')
+    }
+    try {
+      const open = keepAliveFetcher()
+      await call(open)
+      await sleep(4500)
+      await call(open)
+      expect(connections).toBe(1)
+
+      // A shorter keep-alive closes it sooner.
+      const brief = keepAliveFetcher(100)
+      await call(brief)
+      await sleep(400)
+      await call(brief)
+      expect(connections).toBe(3)
+    } finally {
+      server.closeAllConnections()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  }, 15_000)
 })
