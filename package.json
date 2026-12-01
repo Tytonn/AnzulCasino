@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "bot": "node --env-file-if-exists=.env bot/main.ts",
     "typecheck": "tsc -b",
     "lint": "eslint . && prettier --check . && node scripts/check-tokens.ts",
     "format": "prettier --write .",

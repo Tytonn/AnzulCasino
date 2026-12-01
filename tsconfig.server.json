@@ -10,6 +10,7 @@
     "server",
     "netlify",
     "db",
+    "bot",
     "scripts",
     "tests/**/integration",
     "tests/helpers",

@@ -768,6 +768,7 @@ Netlify bills the database for every hour it is awake. It sleeps after 5 idle mi
 | `ABLY_API_KEY` | Netlify, secret, functions | Live updates. Without it, previews publish nothing |
 | `ADMIN_BOOTSTRAP_CODE` | Netlify, secret, functions; one value for production, another for previews | The invite code that creates the first admin, once |
 | `KLIPY_API_KEY` | Netlify, secret, functions | GIF search for the social lane. A future content security policy must allow Klipy's domains |
+| `BOT_API_SECRET` | Netlify, secret, functions, **deploy previews only**; and the Discord bot's host | Signs the Discord bot's requests (`bot/README.md`). Never set for production: signed requests are refused there anyway |
 | `DATABASE_URL`, `TEST_DATABASE_URL`, `E2E_DATABASE_URL` | `.env`, local only | The dev, test and browser-test databases (`npm run db:setup:local` writes them) |
 | `LIVE_RELAY_URL`, `LIVE_RELAY_SECRET` | Local only, set by `npm run dev` | The local live relay |
 | `DATABASE_POOL_MAX` | Optional | Connections per instance |
@@ -788,6 +789,7 @@ Secrets live in Netlify only, never in the repo or in browser code. The server r
 | `npm run db:seed:local` | Sample players and a running season in the dev database. Safe to run twice |
 | `npm run db:reset:local` | Rebuilds the dev database from the migrations and the sample data |
 | `npm run db:generate -- --name <lane>_<slug>` | Writes a migration from `db/schema/` |
+| `npm run bot` | The Discord bot prototype, with its settings from the environment or `.env` (`bot/README.md`) |
 
 ## 19. Notes for each lane
 

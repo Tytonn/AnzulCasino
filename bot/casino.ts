@@ -1,0 +1,180 @@
+/**
+ * The casino's API as the bot calls it (server/lib/bot.ts): every request
+ * signed for the Discord member it acts for, the member joined to the casino
+ * the first time they play, each call timed for the log, and a call the
+ * network dropped sent once more with the same idempotency key, so nothing
+ * happens twice.
+ */
+import { signBotRequest } from '../server/lib/bot.ts'
+import type { DiscordJoined } from '../shared/features/discord.ts'
+
+/** A Discord member as the casino needs them. */
+export interface Member {
+  id: string
+  /** Their Discord username. */
+  username: string
+  /** Their name in the server. */
+  displayName: string
+}
+
+/** A refusal or failure, with the casino's own code and plain-word message. */
+export class CasinoError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly extra: Record<string, unknown>
+
+  constructor(status: number, code: string, message: string, extra: Record<string, unknown> = {}) {
+    super(message)
+    this.name = 'CasinoError'
+    this.status = status
+    this.code = code
+    this.extra = extra
+  }
+
+  /** A refusal the player can act on (a bet too big, a cooldown), not a failure. */
+  get refusal(): boolean {
+    return this.status >= 400 && this.status < 500 && this.status !== 401 && this.status !== 403
+  }
+}
+
+/** One call, for the timing log. */
+export interface CallRecord {
+  ms: number
+  /** Time inside the function, from its Server-Timing header. */
+  serverMs: number | null
+  /** Seconds since the bot's previous call finished, or null for its first. */
+  idleSeconds: number | null
+}
+
+export interface CallSink {
+  record(call: CallRecord): void
+}
+
+export interface CallOptions {
+  /** The member the request acts for; null for the bot's own. */
+  member: Member | null
+  body?: unknown
+  /** The idempotency key of a chip-moving request. */
+  key?: string
+  sink?: CallSink
+}
+
+/** Reads `app;dur=123` from a Server-Timing header. */
+export function serverTiming(header: string | null): number | null {
+  const match = header && /(?:^|,)\s*app;dur=(\d+(?:\.\d+)?)/.exec(header)
+  return match ? Math.round(Number(match[1])) : null
+}
+
+/** A body as JSON, or null when it is empty or not JSON (such as an HTML error page). */
+function parseJson(raw: string): unknown {
+  try {
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+/** Gateway errors from Netlify's edge: the request may not have reached the function. */
+const RETRY_STATUSES = new Set([502, 503, 504])
+
+export class Casino {
+  /** When the last call finished: how long the casino sat idle before the next one. */
+  private lastCallEndedAt: number | null = null
+  private readonly url: string
+  private readonly secret: string
+  private readonly fetcher: typeof fetch
+  private readonly timeoutMs: number
+
+  constructor(options: {
+    url: string
+    secret: string
+    fetcher?: typeof fetch
+    timeoutMs?: number
+  }) {
+    this.url = options.url.replace(/\/+$/, '')
+    this.secret = options.secret
+    this.fetcher = options.fetcher ?? fetch
+    this.timeoutMs = options.timeoutMs ?? 15_000
+  }
+
+  /**
+   * Calls the API for a member, joining them to the casino first if it does
+   * not know them yet or they have no wallet this season.
+   */
+  async call<T>(method: 'GET' | 'POST', path: string, options: CallOptions): Promise<T> {
+    try {
+      return await this.send<T>(method, path, options)
+    } catch (error) {
+      const unknownMember =
+        error instanceof CasinoError && (error.code === 'not_linked' || error.code === 'no_wallet')
+      if (!options.member || !unknownMember) throw error
+      await this.join(options.member, options.sink)
+      return this.send<T>(method, path, options)
+    }
+  }
+
+  join(member: Member, sink?: CallSink): Promise<DiscordJoined> {
+    return this.send<DiscordJoined>('POST', '/api/discord/join', {
+      member,
+      body: { username: member.username, displayName: member.displayName },
+      sink,
+    })
+  }
+
+  private async send<T>(method: 'GET' | 'POST', path: string, options: CallOptions): Promise<T> {
+    const body = options.body === undefined ? '' : JSON.stringify(options.body)
+    for (let attempt = 1; ; attempt++) {
+      const headers: Record<string, string> = signBotRequest({
+        secret: this.secret,
+        method,
+        path,
+        body,
+        discordId: options.member?.id ?? null,
+      })
+      if (options.body !== undefined) headers['content-type'] = 'application/json'
+      if (options.key) headers['idempotency-key'] = options.key
+
+      const startedAt = Date.now()
+      const idleSeconds =
+        this.lastCallEndedAt === null
+          ? null
+          : Math.max(0, Math.floor((startedAt - this.lastCallEndedAt) / 1000))
+      let res: Response
+      try {
+        res = await this.fetcher(this.url + path, {
+          method,
+          headers,
+          body: options.body === undefined ? undefined : body,
+          signal: AbortSignal.timeout(this.timeoutMs),
+        })
+      } catch (error) {
+        options.sink?.record({ ms: Date.now() - startedAt, serverMs: null, idleSeconds })
+        if (attempt < 2) continue
+        throw new CasinoError(0, 'unreachable', 'The casino did not answer.', {
+          cause: String(error),
+        })
+      }
+      this.lastCallEndedAt = Date.now()
+      options.sink?.record({
+        ms: this.lastCallEndedAt - startedAt,
+        serverMs: serverTiming(res.headers.get('server-timing')),
+        idleSeconds,
+      })
+      if (RETRY_STATUSES.has(res.status) && attempt < 2) {
+        // Let the connection go before trying again.
+        await res.body?.cancel().catch(() => undefined)
+        continue
+      }
+
+      const json = parseJson(await res.text())
+      if (!res.ok) {
+        const error = (json as { error?: Record<string, unknown> } | null)?.error ?? {}
+        const code = typeof error.code === 'string' ? error.code : `http_${res.status}`
+        const message =
+          typeof error.message === 'string' ? error.message : `The casino answered ${res.status}.`
+        throw new CasinoError(res.status, code, message, error)
+      }
+      return json as T
+    }
+  }
+}

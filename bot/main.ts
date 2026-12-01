@@ -1,0 +1,134 @@
+/**
+ * The Anzul Casino Discord bot, a one-night prototype (Tyton, Dec 1, 2026):
+ * blackjack, work and balance in one Discord channel, played against a
+ * deploy preview's casino. Start it with `npm run bot` (bot/README.md).
+ *
+ * It needs three gateway intents: Guilds, GuildMessages, and Message Content
+ * (switched on in the developer portal), and only View Channel, Send
+ * Messages and Read Message History in its channel. It never deletes a
+ * member's message.
+ */
+import { Client, Events, GatewayIntentBits, type TextBasedChannel } from 'discord.js'
+
+import type { DiscordHello, TimingSample } from '../shared/features/discord.ts'
+import { CONFIG } from '../shared/config.ts'
+import { CardEmojis } from './cards.ts'
+import { Casino } from './casino.ts'
+import { ConfigError, readConfig } from './config.ts'
+import { createHandlers } from './handlers.ts'
+import { TimingLog } from './timing.ts'
+
+function settings() {
+  try {
+    return readConfig()
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(error.message)
+      process.exit(1)
+    }
+    throw error
+  }
+}
+
+const config = settings()
+const casino = new Casino({ url: config.casinoUrl, secret: config.secret })
+const cards = new CardEmojis()
+const timings = new TimingLog(async (samples: TimingSample[]) => {
+  await casino.call('POST', '/api/discord/timings', { member: null, body: { samples } })
+})
+const handlers = createHandlers({
+  config,
+  casino,
+  cards: cards.text,
+  timings,
+  minBet: Number(CONFIG.min_bet.default),
+})
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+  ],
+  // Nobody is ever pinged, not even by a reply.
+  allowedMentions: { parse: [], repliedUser: false },
+})
+
+/** Says in the log whether the casino takes the bot's requests, and which season runs. */
+async function checkCasino(): Promise<void> {
+  try {
+    const hello = await casino.call<DiscordHello>('GET', '/api/discord/hello', { member: null })
+    const season = hello.season
+      ? `${hello.season.name}, ending ${hello.season.endsAt}`
+      : 'no season yet (the first player starts a test season)'
+    console.info(`[casino] connected to ${config.casinoUrl} (${hello.deploy}): ${season}.`)
+  } catch (error) {
+    console.error(
+      `[casino] ${config.casinoUrl} refused the bot: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
+
+/** Says in the log whether the channel and the role are what the settings say. */
+async function checkDiscord(ready: Client<true>): Promise<void> {
+  const channel = await ready.channels.fetch(config.channelId).catch(() => null)
+  if (!channel || !channel.isTextBased() || channel.isDMBased()) {
+    console.error(
+      `[discord] cannot see channel ${config.channelId}. Check DISCORD_CHANNEL_ID and that the bot is in the server.`,
+    )
+    return
+  }
+  const guildChannel = channel as Extract<TextBasedChannel, { guild: unknown }>
+  const needed = ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] as const
+  const allowed = guildChannel.permissionsFor(ready.user)
+  const missing = needed.filter((permission) => !allowed?.has(permission))
+  if (missing.length > 0) {
+    console.error(`[discord] the bot lacks ${missing.join(', ')} in #${guildChannel.name}.`)
+  }
+  const role = await guildChannel.guild.roles.fetch(config.roleId).catch(() => null)
+  if (!role) {
+    console.error(
+      `[discord] no role ${config.roleId} in ${guildChannel.guild.name}. Check DISCORD_ROLE_ID.`,
+    )
+    return
+  }
+  console.info(
+    `[discord] playing in #${guildChannel.name} for members with @${role.name} (${role.members.size} cached).`,
+  )
+}
+
+client.once(Events.ClientReady, async (ready) => {
+  console.info(`[discord] signed in as ${ready.user.tag}.`)
+  await checkDiscord(ready)
+  await cards.sync(ready.application).catch((error: unknown) => {
+    console.error('[cards] could not load the card emojis; cards show as text', error)
+  })
+})
+
+client.on(Events.MessageCreate, (message) => {
+  handlers
+    .onMessage(message)
+    .catch((error: unknown) => console.error('[bot] message failed', error))
+})
+client.on(Events.InteractionCreate, (interaction) => {
+  handlers
+    .onInteraction(interaction)
+    .catch((error: unknown) => console.error('[bot] click failed', error))
+})
+client.on(Events.Warn, (warning) => console.warn('[discord]', warning))
+client.on(Events.Error, (error) => console.error('[discord]', error))
+
+let stopping = false
+async function stop(signal: string) {
+  if (stopping) return
+  stopping = true
+  console.info(`[bot] ${signal}: saving the timing log and signing off.`)
+  await timings.flush()
+  await client.destroy()
+  process.exit(0)
+}
+process.on('SIGTERM', () => void stop('SIGTERM'))
+process.on('SIGINT', () => void stop('SIGINT'))
+
+await checkCasino()
+await client.login(config.token)

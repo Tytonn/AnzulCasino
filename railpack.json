@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "packages": { "node": "24" },
+  "steps": {
+    "build": {
+      "commands": ["node --version"]
+    }
+  },
+  "deploy": { "startCommand": "node bot/main.ts" }
+}
